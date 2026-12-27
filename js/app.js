@@ -98,7 +98,7 @@ const screens = {
   },
 
   plan() {
-    const start = weekStart(), days = weekDays(start), now = today(), pool = recipes().filter(r => isDinner(r) && !bad(r).length);
+    const start = weekStart(), days = weekDays(start), now = today(), pool = recipes().filter(isDinner);
     const got = days.map(d => recipe(get("plan/" + d)?.r)).filter(Boolean), avg = f => got.reduce((s, r) => s + r.nutrition[f], 0) / got.length;
     const wants = all(`want/${start}/`).filter(([id]) => recipe(id));
     return `${weekSwitch()}
@@ -212,7 +212,7 @@ const actions = {
   pickday: b => { const id = b.dataset.id, days = [...weekDays(weekStart(0)), ...weekDays(weekStart(1))].filter(d => d >= today());
     showSheet(`<h2>Which day?</h2><div class="days">${days.map(d => { const p = get("plan/" + d); return `<button data-do="choose" data-id="${esc(id)}" data-d="${d}"><b>${dayName(d)}</b><small>${shortDate(d)}</small><span>${p?.r ? esc(recipe(p.r)?.name || "") : p?.out ? "Not cooking" : "Free"}</span></button>`; }).join("")}</div>`); },
   deal() {
-    const start = weekStart(), days = weekDays(start), pool = recipes().filter(r => isDinner(r) && !bad(r).length);
+    const start = weekStart(), days = weekDays(start), pool = recipes().filter(isDinner);
     const slots = days.map(d => { const p = get("plan/" + d), open = d >= today() && !p?.lock; return { date: d, open, fixed: open ? null : recipe(p?.r) || null }; });
     if (!slots.some(s => s.open)) return toast("Every day left is locked. Unlock one first.");
     const recent = new Set(weekDays(addDays(start, -7)).map(d => get("plan/" + d)?.r).filter(Boolean));
