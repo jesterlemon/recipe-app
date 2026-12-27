@@ -52,7 +52,7 @@ with sync_playwright() as p:
     ok("nasty names are only text", a.locator("text=<img src=x").count() == 1); snap(a, "2-recipes")
     a.fill("#find", "onion"); ok("search", a.locator(".card").count() == 2); a.fill("#find", ""); ok("tomato labelled", a.locator(".card >> text=Has tomato").count() == 1)
     a.click("#tabs >> text=Plan"); a.click("text=Pick our dinners"); a.wait_for_timeout(300)
-    names = a.locator(".what > b").all_inner_texts(); ok("past day left alone, rest filled", names[0] == "Nothing yet" and all(n != "Nothing yet" for n in names[1:])); ok("shifts show", a.locator(".shift").count() == 4); snap(a, "3-plan")
+    names = a.locator(".what > b").all_inner_texts(); ok("past day left alone, rest filled", names[0] == "Nothing yet" and all(n != "Nothing yet" for n in names[1:])); ok("shifts show", a.locator(".shift:not(.shopday)").count() == 4 and a.locator(".shopday").count() >= 1); snap(a, "3-plan")
     e.click("#tabs >> text=Plan"); ok("plan reaches the other phone", until(lambda: e.locator(".what > b").all_inner_texts() == names))
     a.click("[aria-label='Lock Wednesday']"); kept = names[2]; diff = False
     for _ in range(6): a.click("text=Shuffle the unlocked days"); now = a.locator(".what > b").all_inner_texts(); diff |= now != names; ok("locked day stays", now[2] == kept) if now[2] != kept else None

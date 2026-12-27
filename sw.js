@@ -1,6 +1,6 @@
 // Fresh copy when there's signal, saved copy when there isn't. Never touches GitHub's API.
 const CACHE = "tea-shell";
-const FILES = ["./", "style.css", "manifest.webmanifest", "js/app.js", "js/config.js", "js/util.js", "js/merge.js", "js/planner.js", "js/rota.js", "js/shopping.js", "js/store.js", "js/qrcode.js", "fonts/rubik.woff2", "fonts/bowlby.woff2", "icons/icon-192.png"];
+const FILES = ["./", "style.css", "manifest.webmanifest", "js/app.js", "js/config.js", "js/util.js", "js/merge.js", "js/planner.js", "js/rota.js", "js/trips.js", "js/shopping.js", "js/store.js", "js/qrcode.js", "fonts/rubik.woff2", "fonts/bowlby.woff2", "icons/icon-192.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "no-cache" })))).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", e => {

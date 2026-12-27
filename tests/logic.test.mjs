@@ -1,6 +1,6 @@
 import test from "node:test"; import assert from "node:assert/strict";
 import { merge, prune } from "../js/merge.js"; import { deal, avoids } from "../js/planner.js";
-import { shiftOn, shopDays } from "../js/rota.js"; import { build, isTicked, parts } from "../js/shopping.js"; import { findUrl, monday, weekDays, tidy, amountText } from "../js/util.js";
+import { shiftOn, shopDays } from "../js/rota.js"; import { pickTrips, split, got } from "../js/trips.js"; import { build, isTicked, parts } from "../js/shopping.js"; import { findUrl, monday, weekDays, tidy, amountText } from "../js/util.js";
 const R = (id, protein, veg = 2, extra = {}) => ({ id, name: id, serves: 2, minutes: 30, protein, nutrition: { kcal: 600, protein: 30, veg, fibre: 8, satfat: 5, salt: 1 }, ingredients: [{ item: "onions", amount: 1, unit: "" }], ...extra });
 test("merge: newest wins, either order", () => {
   const a = { x: { v: 1, t: 1 }, y: { v: 1, t: 5 } }, b = { x: { v: 2, t: 2 }, y: { v: 0, t: 4 }, z: { v: 1, t: 1 } };
@@ -51,4 +51,17 @@ test("shifts: read, and late ones get quick teas", () => {
   assert.deepEqual(shopDays({ who: "Sam", days: { "2027-01-10": "0900-1730", "2027-01-09": "0900-1730" } }, days, days[0]), ["2027-01-09"]);
   const pool = [...Array(12)].map((_, i) => R("r" + i, ["fish", "veg", "poultry", "red meat"][i % 4], 2, { minutes: i < 3 ? 25 : 90 })), slots = days.map(d => ({ date: d, fixed: null, open: true }));
   for (let n = 0; n < 40; n++) { const w = deal(slots, pool, { shifts: days.map(d => shiftOn(rota, d)?.kind) }); assert.ok(w[0].minutes <= 30 && w[4].minutes <= 30); assert.equal(new Set(w.map(r => r.id)).size, 7); }
+});
+test("trips: sensible days, and ticks that survive a change of trips", () => {
+  const [mo, tu, we, th, fr, sa, su] = weekDays("2027-01-04"), week = [mo, tu, we, th, fr, sa, su];
+  assert.deepEqual(pickTrips([], week), []); assert.deepEqual(pickTrips([we], [mo, tu]), []); assert.deepEqual(pickTrips([we], week), [we]);
+  const two = pickTrips([mo, tu, we, sa], week); assert.equal(two[0], mo); assert.equal(two.length, 2);
+  const M = (date, ...ings) => ({ date, serves: 2, recipe: { name: date, serves: 2, ingredients: ings } }), I = (item, amount, aisle, staple) => ({ item, amount, unit: "g", aisle, staple });
+  const meals = [M(mo, I("onions", 100, "Fruit and veg")), M(tu, I("onions", 100, "Fruit and veg")), M(we, I("chicken", 300, "Meat and fish")), M(sa, I("onions", 200, "Fruit and veg"), I("rice", 150, "Tins, jars and dry"), I("salt", 1, "Anything else", true), I("mince", 500, "Meat and fish"))];
+  const b = split(meals, [we, sa], tu), of = (w, k) => b.find(x => x.when === w)?.lines.find(l => l.key === k);
+  assert.deepEqual(b.map(x => x.when), ["past", "sooner", we, sa]); assert.ok(of(we, "rice") && !of(sa, "rice")); assert.ok(!b.some(x => x.lines.some(l => l.key === "salt")));
+  assert.deepEqual(of(sa, "onions").sums, { g: 200 }); assert.deepEqual(of(sa, "onions").upto, { g: 400 }); assert.deepEqual(of(sa, "onions").before, { g: 200 });
+  assert.ok(got(of("sooner", "onions"), { g: 200 }) && !got(of(sa, "onions"), { g: 200 }));
+  assert.equal(split(meals, [we], tu).find(x => x.when === we).lines.find(l => l.key === "mince").freeze, sa); assert.equal(of(we, "chicken").freeze, null);
+  const sum = bs => bs.flatMap(x => x.lines).filter(l => l.key === "onions").reduce((s, l) => s + l.sums.g, 0); assert.equal(sum(b), 400); assert.equal(sum(split(meals, [], tu)), 400);
 });

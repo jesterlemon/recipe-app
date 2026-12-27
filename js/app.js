@@ -2,6 +2,7 @@ import { store, get, all, set, sync, start, tryKey, signIn, signOut } from "./st
 import { esc, iso, addDays, monday, weekDays, fromIso, uid, findUrl, safeUrl, amountText } from "./util.js";
 import { deal, avoids } from "./planner.js";
 import { shiftOn, shopDays, QUICK } from "./rota.js";
+import { pickTrips, split, got } from "./trips.js";
 import { build, isTicked, parts, AISLES } from "./shopping.js";
 import { VERSION } from "./config.js";
 
@@ -23,7 +24,7 @@ const bad = r => avoids(r, avoidList());
 const weekStart = (n = ui.week) => addDays(monday(today()), n * 7);
 const waiting = () => all("link/").filter(([id]) => !book().links?.[id]);
 const mealsIn = start => [
-  ...weekDays(start).map(d => get("plan/" + d)).filter(p => p?.r).map(p => ({ recipe: recipe(p.r), serves: p.serves || people() })),
+  ...weekDays(start).map(d => [d, get("plan/" + d)]).filter(([, p]) => p?.r).map(([date, p]) => ({ date, recipe: recipe(p.r), serves: p.serves || people() })),
   ...all(`want/${start}/`).map(([id, v]) => ({ recipe: recipe(id), serves: v.serves })),
 ].filter(m => m.recipe);
 
@@ -47,7 +48,16 @@ const colour = r => COLOURS[[...r.id].reduce((s, c) => (s * 31 + c.charCodeAt(0)
 const plate = (r, cls = "") => `<span class="plate ${colour(r)} ${cls}" aria-hidden="true"><i>${esc(r.emoji || "🍽️")}</i></span>`;
 const warn = r => bad(r).map(a => `<span class="tag warn">${esc(a.label)}</span>`).join("");
 const shiftLine = (d, r, past) => { const s = shift(d); return s ? `<small class="shift ${s.kind}">${esc(s.text)}${!past && s.kind === "late" && r?.minutes > QUICK ? " · long recipe for a late one" : ""}</small>` : ""; };
-const shopNote = start => { const days = shopDays(rota(), weekDays(start), today()); return days.length ? `<p class="note">Good days for the shops: ${days.map(d => `<b>${dayName(d).slice(0, 3)}</b> (${shift(d).kind === "off" ? "off" : esc(shift(d).text.split(" to ")[1]) + " finish"})`).join(", ")}</p>` : ""; };
+// shopping trips for a week's dinners: from the weekend before, up to the last of them
+const shopFrom = () => { const n = new Date(), late = n.getHours() >= (n.getDay() ? 20 : 14); return late ? addDays(today(), 1) : today(); };
+function tripsOf(start) {
+  if (!weekDays(start).some(shift)) return null;
+  const good = shopDays(rota(), [addDays(start, -2), addDays(start, -1), ...weekDays(start)], shopFrom());
+  return pickTrips(good, mealsIn(start).map(m => m.date).filter(d => d >= today()), d => shift(d)?.kind === "off");
+}
+const buckets = start => { const meals = mealsIn(start), trips = tripsOf(start); return trips ? split(meals, trips, today()) : split(meals.map(m => ({ ...m, date: undefined })), [], today()); };
+const names = ds => ds.map(d => dayName(d).slice(0, 3)).join(", ");
+const shopWhen = d => shift(d)?.kind === "off" ? (fromIso(d).getDay() ? "Good day to shop" : "Shop by mid-afternoon") : "Good night to shop";
 const stepper = (n, act, data = "") => `<span class="stepper"><button data-do="${act}" data-by="-1" ${data} aria-label="Fewer">−</button><b>${n}</b><button data-do="${act}" data-by="1" ${data} aria-label="More">+</button></span>`;
 const weekSwitch = () => `<div class="switch" role="group" aria-label="Which week">${[["This week", 0], ["Next week", 1]].map(([t, n]) => `<button data-do="week" data-n="${n}" aria-pressed="${ui.week === n}">${t}<small>${shortDate(weekStart(n))} to ${shortDate(addDays(weekStart(n), 6))}</small></button>`).join("")}</div>`;
 const empty = (emoji, title, text, button = "") => `<div class="empty"><span aria-hidden="true">${emoji}</span><h2>${title}</h2><p>${text}</p>${button}</div>`;
@@ -102,7 +112,7 @@ const screens = {
   },
 
   plan() {
-    const start = weekStart(), days = weekDays(start), now = today(), pool = recipes().filter(isDinner);
+    const start = weekStart(), days = weekDays(start), now = today(), pool = recipes().filter(isDinner), trips = [...(tripsOf(start) || []), ...(tripsOf(addDays(start, 7)) || [])];
     const got = days.map(d => recipe(get("plan/" + d)?.r)).filter(Boolean), avg = f => got.reduce((s, r) => s + r.nutrition[f], 0) / got.length;
     const wants = all(`want/${start}/`).filter(([id]) => recipe(id));
     return `${weekSwitch()}
@@ -113,7 +123,7 @@ const screens = {
         return `<li class="${past ? "past" : ""} ${d === now ? "now" : ""}"><button class="day" data-do="day" data-d="${d}">
           <span class="when"><b>${dayName(d).slice(0, 3)}</b><small>${fromIso(d).getDate()}</small></span>
           ${r ? plate(r) : `<span class="plate none" aria-hidden="true"><i>${p?.out ? "🥡" : ""}</i></span>`}
-          <span class="what"><b>${r ? esc(r.name) : p?.out ? "Not cooking" : "Nothing yet"}</b><small>${r ? `${r.minutes} min · for ${p.serves || people()}` : p?.out ? "Eating out, takeaway or leftovers" : past ? "" : "Tap to choose"}</small>${shiftLine(d, r, past)}${r ? warn(r) : ""}</span></button>
+          <span class="what"><b>${r ? esc(r.name) : p?.out ? "Not cooking" : "Nothing yet"}</b><small>${r ? `${r.minutes} min · for ${p.serves || people()}` : p?.out ? "Eating out, takeaway or leftovers" : past ? "" : "Tap to choose"}</small>${shiftLine(d, r, past)}${trips.includes(d) ? `<small class="shift shopday">🛒 ${shopWhen(d)}</small>` : ""}${r ? warn(r) : ""}</span></button>
           ${p && !past ? `<button class="lock" data-do="lock" data-d="${d}" aria-pressed="${!!p.lock}" aria-label="${p.lock ? "Unlock" : "Lock"} ${dayName(d)}">${icon(p.lock ? "lock" : "open")}</button>` : ""}</li>`;
       }).join("")}</ol>
       ${wants.length ? `<section class="block"><h2>Also shopping for</h2>${wants.map(([id, v]) => `<div class="row line"><a href="#recipe/${esc(id)}">${esc(recipe(id).name)}</a><span class="row gap">${stepper(v.serves, "wantserves", `data-id="${esc(id)}"`)}</span></div>`).join("")}</section>` : ""}
@@ -122,16 +132,28 @@ const screens = {
   },
 
   shop() {
-    const start = weekStart(), lines = build(mealsIn(start)), tick = l => get(`tick/${start}/${l.key}`), extras = all("extra/").sort((a, b) => a[2] - b[2]);
-    const total = lines.filter(l => !l.staple).length + extras.length, done = lines.filter(l => !l.staple && isTicked(l, tick(l))).length + extras.filter(e => e[1].done).length;
-    const line = l => { const on = isTicked(l, tick(l)); return `<li><button data-do="tick" data-k="${esc(l.key)}" aria-pressed="${on}"><i>${on ? icon("tick") : ""}</i><span><b>${esc(l.item)}</b><small>${esc(l.for.join(", "))}</small></span><em>${parts(l).map(([n, u]) => l.size && u ? `${amountText(n, "")} × ${esc(l.size)}` : esc(amountText(n, u))).join(" + ")}</em></button></li>`; };
-    const group = (t, ls, note = "") => ls.length ? `<h3>${t}</h3>${note}<ul>${ls.sort((a, b) => isTicked(a, tick(a)) - isTicked(b, tick(b))).map(line).join("")}</ul>` : "";
-    return `${weekSwitch()}${shopNote(start)}
+    const start = weekStart(), tick = l => get(`tick/${start}/${l.key}`), extras = all("extra/").sort((a, b) => a[2] - b[2]);
+    const bags = buckets(start), live = bags.filter(b => b.when !== "past"), planned = !!tripsOf(start)?.length || live.some(b => b.dates.length);
+    const staples = build(mealsIn(start)).filter(l => l.staple).map(l => ({ ...l, upto: l.sums, before: null }));
+    const lines = live.flatMap(b => b.lines), total = lines.length + extras.length, done = lines.filter(l => got(l, tick(l))).length + extras.filter(e => e[1].done).length;
+    const line = when => l => { const on = got(l, tick(l)); return `<li><button data-do="tick" data-k="${esc(l.key)}" data-w="${esc(when)}" aria-pressed="${on}"><i>${on ? icon("tick") : ""}</i><span><b>${esc(l.item)}</b><small>${esc(l.for.join(", "))}</small>${l.freeze ? `<small class="shift">For ${dayName(l.freeze)}: check the date, or freeze it</small>` : ""}</span><em>${parts(l).map(([n, u]) => l.size && u ? `${amountText(n, "")} × ${esc(l.size)}` : esc(amountText(n, u))).join(" + ")}</em></button></li>`; };
+    const group = (t, ls, when, note = "") => ls.length ? `<h3>${t}</h3>${note}<ul>${ls.sort((a, b) => got(a, tick(a)) - got(b, tick(b))).map(line(when)).join("")}</ul>` : "";
+    const aisles = b => AISLES.map(a => group(a, b.lines.filter(l => l.aisle === a), b.when)).join("");
+    const head = b => {
+      if (!planned) return "";
+      if (b.when !== "sooner") return `<div class="trip"><h2>🛒 ${dayName(b.when)} ${shortDate(b.when)}</h2><p>${shopWhen(b.when)}. ${esc(shift(b.when).text)}.${b.dates.length ? ` For ${names(b.dates)}.` : ""}</p></div>`;
+      const d = b.dates[0], s = d && shift(d), am = s?.start >= 660 && (d > today() || new Date().getHours() < 9);
+      return `<div class="trip"><h2>Needed sooner</h2><p>For ${names(b.dates)}, before there's a good night to shop.${am ? ` ${dayName(d)} morning would do it, before the ${esc(s.text.split(": ")[1].split(" to ")[0])} start.` : ""}</p></div>`;
+    };
+    const past = bags.find(b => b.when === "past");
+    return `${weekSwitch()}
       <section class="ticket"><div class="row"><h2>To get</h2><b>${done} of ${total}</b></div><div class="bar"><i style="width:${total ? done / total * 100 : 0}%"></i></div>
-      ${AISLES.map(a => group(a, lines.filter(l => l.aisle === a && !l.staple))).join("")}
+      ${planned && staples.length ? `<button class="big plain fold" data-do="cupboard" aria-expanded="${!!ui.cupboard}">${ui.cupboard ? "Hide" : "Check"} the cupboard (${staples.length} things)</button>${ui.cupboard ? group("In the cupboard?", staples, "cupboard", '<p class="small">For the whole week. You may well have these already.</p>') : ""}` : ""}
+      ${live.map(b => head(b) + aisles(b)).join("")}
       ${extras.length ? `<h3>Added by hand</h3><ul>${extras.map(([id, v]) => `<li><button data-do="extratick" data-id="${esc(id)}" aria-pressed="${!!v.done}"><i>${v.done ? icon("tick") : ""}</i><span><b>${esc(v.text)}</b></span></button></li>`).join("")}</ul>` : ""}
       ${total ? "" : '<p class="none">Nothing yet. Plan some dinners, or add something below.</p>'}
-      ${group("Check the cupboard first", lines.filter(l => l.staple), '<p class="small">You may well have these already.</p>')}
+      ${group("Check the cupboard first", planned ? [] : staples, "cupboard", '<p class="small">You may well have these already.</p>')}
+      ${past ? `<details><summary>For days gone by</summary>${aisles(past)}</details>` : ""}
       <form class="add" data-submit="extra"><input id="extra" value="${esc(ui.extra)}" placeholder="Bin bags, milk…" aria-label="Add something else" autocomplete="off" maxlength="80"><button>Add</button></form>
       ${extras.some(e => e[1].done) ? '<button class="quiet" data-do="clearextras">Clear the ticked ones added by hand</button>' : ""}</section>`;
   },
@@ -197,6 +219,7 @@ function daySheet(d) {
 
 /* ---------- what buttons do ---------- */
 const actions = {
+  cupboard: () => { ui.cupboard = !ui.cupboard; draw(); },
   back: () => history.length > 1 ? history.back() : location.hash = "recipes",
   close: () => sheet.close(), undo: () => { undo?.(); undo = null; $("#toast").classList.remove("on"); },
   week: b => { ui.week = +b.dataset.n; draw(); }, kind: b => { ui.kind = b.dataset.k; draw(); },
@@ -223,7 +246,11 @@ const actions = {
     const week = deal(slots, pool, { favs: new Set(pool.filter(isFav).map(r => r.id)), recent, weekend: days.map((_, i) => i > 4), shifts: days.map(d => shift(d)?.kind) });
     change(Object.fromEntries(slots.flatMap((s, i) => s.open ? [["plan/" + s.date, week[i] ? { r: week[i].id, serves: get("plan/" + s.date)?.serves || people() } : null]] : [])), "Dinners picked");
   },
-  tick: b => { const start = weekStart(), l = build(mealsIn(start)).find(x => x.key === b.dataset.k), k = `tick/${start}/${b.dataset.k}`; if (l) set({ [k]: isTicked(l, get(k)) ? null : l.sums }); },
+  tick: b => {
+    const start = weekStart(), { k, w } = b.dataset, key = `tick/${start}/${k}`;
+    const l = w === "cupboard" ? build(mealsIn(start)).filter(x => x.key === k).map(x => ({ ...x, upto: x.sums, before: null }))[0] : buckets(start).find(x => x.when === w)?.lines.find(x => x.key === k);
+    if (l) set({ [key]: got(l, get(key)) ? l.before : l.upto });
+  },
   extratick: b => { const k = "extra/" + b.dataset.id, v = get(k); set({ [k]: { ...v, done: !v.done } }); },
   clearextras: () => change(Object.fromEntries(all("extra/").filter(e => e[1].done).map(e => ["extra/" + e[0], null])), "Cleared"),
   unlink: b => change({ ["link/" + b.dataset.id]: null }, "Link removed"),
