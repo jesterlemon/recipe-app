@@ -10,7 +10,7 @@ def rec(i, name, emoji, protein, items, kind="dinner", mins=30, veg=2):
     return dict(id=i, name=name, emoji=emoji, protein=protein, serves=2, minutes=mins, kind=[kind], source={"url": "https://example.com/" + i, "by": "Example"}, steps=["Chop it.", "Cook it.", "Eat it."],
         nutrition=dict(kcal=560, protein=27, carbs=60, fat=18, satfat=5, fibre=9, salt=1.2, veg=veg), ingredients=[dict(item=a, amount=n, unit=u, aisle=s) for a, n, u, s in items])
 V, M, T, F = "Fruit and veg", "Meat and fish", "Tins, jars and dry", "Fridge"
-book = {"v": 1, "household": {"people": 2, "avoid": [{"who": "Sam", "label": "Has tomato", "text": "This has tomato in it.", "match": ["tomato"]}]}, "links": {}, "recipes": [
+book = {"v": 1, "household": {"people": 2, "rota": {"who": "Sam", "days": {"2026-12-30": "1130-2000", "2026-12-31": "0800-1630", "2027-01-01": "off", "2027-01-02": "0930-1800"}}, "avoid": [{"who": "Sam", "label": "Has tomato", "text": "This has tomato in it.", "match": ["tomato"]}]}, "links": {}, "recipes": [
   rec("chilli-beans", "Smoky black bean chilli", "🌶️", "pulses", [("onions", 1, "", V), ("rice", 150, "g", T)]), rec("salmon", "Sticky salmon and greens", "🐟", "fish", [("salmon fillets", 2, "", M), ("broccoli", 1, "", V), ("rice", 150, "g", T)], mins=20),
   rec("curry", "Chicken and spinach curry", "🍛", "poultry", [("chicken thighs", 400, "g", M), ("onions", 2, "", V), ("spinach", 200, "g", V)], mins=40), rec("omelette", "Leek and cheddar omelette", "🍳", "eggs", [("eggs", 5, "", F), ("leeks", 1, "", V)], mins=15),
   rec("noodles", "Peanut noodles", "🍜", "veg", [("noodles", 2, "pack", T), ("carrots", 2, "", V)]), rec("cod", "Baked cod with butter beans", "🐠", "fish", [("cod fillets", 2, "", M), ("lemon", .5, "", V)]),
@@ -52,7 +52,7 @@ with sync_playwright() as p:
     ok("nasty names are only text", a.locator("text=<img src=x").count() == 1); snap(a, "2-recipes")
     a.fill("#find", "onion"); ok("search", a.locator(".card").count() == 2); a.fill("#find", ""); ok("tomato labelled", a.locator(".card >> text=Has tomato").count() == 1)
     a.click("#tabs >> text=Plan"); a.click("text=Pick our dinners"); a.wait_for_timeout(300)
-    names = a.locator(".what > b").all_inner_texts(); ok("past day left alone, rest filled", names[0] == "Nothing yet" and all(n != "Nothing yet" for n in names[1:])); snap(a, "3-plan")
+    names = a.locator(".what > b").all_inner_texts(); ok("past day left alone, rest filled", names[0] == "Nothing yet" and all(n != "Nothing yet" for n in names[1:])); ok("shifts show", a.locator(".shift").count() == 4); snap(a, "3-plan")
     e.click("#tabs >> text=Plan"); ok("plan reaches the other phone", until(lambda: e.locator(".what > b").all_inner_texts() == names))
     a.click("[aria-label='Lock Wednesday']"); kept = names[2]; diff = False
     for _ in range(6): a.click("text=Shuffle the unlocked days"); now = a.locator(".what > b").all_inner_texts(); diff |= now != names; ok("locked day stays", now[2] == kept) if now[2] != kept else None

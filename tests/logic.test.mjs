@@ -1,6 +1,6 @@
 import test from "node:test"; import assert from "node:assert/strict";
 import { merge, prune } from "../js/merge.js"; import { deal, avoids } from "../js/planner.js";
-import { build, isTicked, parts } from "../js/shopping.js"; import { findUrl, monday, weekDays, tidy, amountText } from "../js/util.js";
+import { shiftOn, shopDays } from "../js/rota.js"; import { build, isTicked, parts } from "../js/shopping.js"; import { findUrl, monday, weekDays, tidy, amountText } from "../js/util.js";
 const R = (id, protein, veg = 2, extra = {}) => ({ id, name: id, serves: 2, minutes: 30, protein, nutrition: { kcal: 600, protein: 30, veg, fibre: 8, satfat: 5, salt: 1 }, ingredients: [{ item: "onions", amount: 1, unit: "" }], ...extra });
 test("merge: newest wins, either order", () => {
   const a = { x: { v: 1, t: 1 }, y: { v: 1, t: 5 } }, b = { x: { v: 2, t: 2 }, y: { v: 0, t: 4 }, z: { v: 1, t: 1 } };
@@ -42,4 +42,12 @@ test("odds and ends", () => {
   assert.equal(findUrl("Check this out! https://vm.tiktok.com/ZN8q4ewPE/ wow"), "https://vm.tiktok.com/ZN8q4ewPE/"); assert.equal(findUrl("nope"), null);
   assert.equal(monday("2026-12-27"), "2026-12-21"); assert.equal(monday("2026-12-28"), "2026-12-28");
   assert.equal(tidy(1.5), "1½"); assert.equal(tidy(.98), "1"); assert.equal(amountText(2, "tin"), "2 tins"); assert.equal(amountText(1500, "g"), "1½kg"); assert.equal(tidy(0.5), "½");
+});
+test("shifts: read, and late ones get quick teas", () => {
+  const days = weekDays("2027-01-04"), rota = { who: "Sam", days: { [days[0]]: "1130-2000", [days[1]]: "0800-1630", [days[2]]: "off", [days[3]]: "0930-1800", [days[4]]: "1130-2000", [days[5]]: "holiday" } };
+  assert.deepEqual(days.map(d => shiftOn(rota, d)?.kind), ["late", "early", "off", "mid", "late", "off", undefined]);
+  assert.equal(shiftOn(rota, days[0]).text, "Sam: 11:30am to 8pm"); assert.equal(shiftOn(undefined, days[0]), null);
+  assert.deepEqual(shopDays(rota, days, days[2]), [days[2], days[5]]);
+  const pool = [...Array(12)].map((_, i) => R("r" + i, ["fish", "veg", "poultry", "red meat"][i % 4], 2, { minutes: i < 3 ? 25 : 90 })), slots = days.map(d => ({ date: d, fixed: null, open: true }));
+  for (let n = 0; n < 40; n++) { const w = deal(slots, pool, { shifts: days.map(d => shiftOn(rota, d)?.kind) }); assert.ok(w[0].minutes <= 30 && w[4].minutes <= 30); assert.equal(new Set(w.map(r => r.id)).size, 7); }
 });

@@ -5,7 +5,7 @@ export const avoids = (r, avoid = []) => avoid.filter(a => {
 });
 const clamp = x => Math.max(0, Math.min(1, x));
 
-export function score(week, { favs = new Set(), recent = new Set(), weekend = [] } = {}) {
+export function score(week, { favs = new Set(), recent = new Set(), weekend = [], shifts = [] } = {}) {
   const got = week.filter(Boolean);
   if (!got.length) return 0;
   const mean = f => got.reduce((s, r) => s + (r.nutrition?.[f] || 0), 0) / got.length;
@@ -23,7 +23,8 @@ export function score(week, { favs = new Set(), recent = new Set(), weekend = []
     if (i && week[i - 1] && week[i - 1].protein === r.protein) s -= 3;
     if (favs.has(r.id)) s += 2;
     if (recent.has(r.id)) s -= 5;
-    if (!weekend[i] && r.minutes > 45) s -= 3;
+    if (shifts[i] === "late") s -= 12 * clamp((r.minutes - 30) / 30);
+    else if (!weekend[i] && !["off", "early"].includes(shifts[i]) && r.minutes > 45) s -= 3;
   });
   const seen = new Set();
   got.forEach(r => { if (seen.has(r.id)) s -= 8; seen.add(r.id); });
@@ -38,12 +39,16 @@ export function deal(slots, pool, opts = {}, rnd = Math.random, tries = 600) {
   for (let n = 0; n < tries; n++) {
     const used = {}, week = slots.map(s => s.fixed || null);
     week.forEach(r => r && (used[r.id] = (used[r.id] || 0) + 1));
-    const order = slots.map((_, i) => i).filter(i => slots[i].open);
+    const order = slots.map((_, i) => i).filter(i => slots[i].open), late = i => opts.shifts?.[i] === "late" ? 0 : 1;
     for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    order.sort((a, b) => late(a) - late(b));
     for (const i of order) {
       let can = pool.filter(r => (used[r.id] || 0) < cap && week[i - 1]?.id !== r.id && week[i + 1]?.id !== r.id);
       if (!can.length) can = pool.filter(r => (used[r.id] || 0) < 2 && week[i - 1]?.id !== r.id && week[i + 1]?.id !== r.id);
       if (!can.length) continue;
+      // a late shift gets a quick tea whenever there's one left to give
+      const quick = opts.shifts?.[i] === "late" ? can.filter(r => r.minutes <= 30) : [];
+      if (quick.length) can = quick;
       const r = can[Math.floor(rnd() * can.length)];
       week[i] = r; used[r.id] = (used[r.id] || 0) + 1;
     }
