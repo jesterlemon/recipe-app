@@ -1,0 +1,273 @@
+import { store, get, all, set, sync, start, tryKey, signIn, signOut } from "./store.js";
+import { esc, iso, addDays, monday, weekDays, fromIso, uid, findUrl, safeUrl, amountText } from "./util.js";
+import { deal, avoids } from "./planner.js";
+import { build, isTicked, parts, AISLES } from "./shopping.js";
+import { VERSION } from "./config.js";
+
+const $ = s => document.querySelector(s), view = $("#view"), sheet = $("#sheet");
+const today = () => iso(new Date());
+const ui = { week: 0, find: "", kind: "all", serves: {}, cooked: {}, extra: "" };
+let undo = null, toastTimer = 0, lock = null, stale = false;
+
+/* ---------- the data, as the screens want it ---------- */
+const book = () => store.book || { recipes: [], links: {}, household: {} };
+const people = () => book().household?.people || 2;
+const avoidList = () => book().household?.avoid || [];
+const recipes = () => book().recipes.filter(r => !get("hide/" + r.id));
+const recipe = id => book().recipes.find(r => r.id === id);
+const isDinner = r => get("dinner/" + r.id) ?? r.kind.includes("dinner");
+const isFav = r => !!get("fav/" + r.id);
+const bad = r => avoids(r, avoidList());
+const weekStart = (n = ui.week) => addDays(monday(today()), n * 7);
+const waiting = () => all("link/").filter(([id]) => !book().links?.[id]);
+const mealsIn = start => [
+  ...weekDays(start).map(d => get("plan/" + d)).filter(p => p?.r).map(p => ({ recipe: recipe(p.r), serves: p.serves || people() })),
+  ...all(`want/${start}/`).map(([id, v]) => ({ recipe: recipe(id), serves: v.serves })),
+].filter(m => m.recipe);
+
+const dayName = d => fromIso(d).toLocaleDateString("en-GB", { weekday: "long" });
+const shortDate = d => fromIso(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+/* ---------- small pieces ---------- */
+const ICON = {
+  recipes: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6"/>',
+  plan: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
+  shop: '<path d="M4 9h16l-1.6 9.2a2 2 0 0 1-2 1.8H7.600a2 2 0 0 1-2-1.800zM8 9l3-5M16 9l-3-5"/>',
+  links: '<path d="M12 5v14M5 12h14"/>',
+  cog: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>', heart: '<path d="M12 20s-7.500-4.600-7.500-10A4.300 4.300 0 0 1 12 7.300 4.300 4.300 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', open: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.500-2"/>',
+  bin: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>', tick: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+};
+const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
+const COLOURS = ["blue", "pink", "yellow", "mint", "orange", "lilac"];
+const colour = r => COLOURS[[...r.id].reduce((s, c) => (s * 31 + c.charCodeAt(0)) >>> 0, 7) % COLOURS.length];
+const plate = (r, cls = "") => `<span class="plate ${colour(r)} ${cls}" aria-hidden="true"><i>${esc(r.emoji || "🍽️")}</i></span>`;
+const warn = r => bad(r).map(a => `<span class="tag warn">${esc(a.label)}</span>`).join("");
+const stepper = (n, act, data = "") => `<span class="stepper"><button data-do="${act}" data-by="-1" ${data} aria-label="Fewer">−</button><b>${n}</b><button data-do="${act}" data-by="1" ${data} aria-label="More">+</button></span>`;
+const weekSwitch = () => `<div class="switch" role="group" aria-label="Which week">${[["This week", 0], ["Next week", 1]].map(([t, n]) => `<button data-do="week" data-n="${n}" aria-pressed="${ui.week === n}">${t}<small>${shortDate(weekStart(n))} to ${shortDate(addDays(weekStart(n), 6))}</small></button>`).join("")}</div>`;
+const empty = (emoji, title, text, button = "") => `<div class="empty"><span aria-hidden="true">${emoji}</span><h2>${title}</h2><p>${text}</p>${button}</div>`;
+
+export function toast(text, undoFn) {
+  undo = undoFn || null;
+  $("#toast").innerHTML = `<span>${esc(text)}</span>${undoFn ? '<button data-do="undo">Undo</button>' : ""}`;
+  $("#toast").classList.add("on"); clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("#toast").classList.remove("on"), undoFn ? 6000 : 3500);
+}
+// change shared things, remembering what they were
+function change(changes, text) {
+  const before = Object.fromEntries(Object.keys(changes).map(k => [k, get(k)]));
+  set(changes);
+  if (text) toast(text, () => set(before));
+}
+
+/* ---------- screens ---------- */
+const TITLES = { recipes: "What's for tea?", plan: "The week", shop: "Shopping", links: "Send a recipe", settings: "Settings" };
+const screens = {
+  recipes() {
+    const list = recipes(), q = ui.find.toLowerCase().trim();
+    if (!store.book) return empty("🍳", "Fetching your recipes", "One moment.");
+    if (!list.length) return empty("🍽️", "No recipes yet", "Send a link and it'll turn up here once Claude has checked it.", '<a class="big" href="#links">Send a link</a>');
+    const shown = list.filter(r => (!q || [r.name, ...r.ingredients.map(i => i.item)].join(" ").toLowerCase().includes(q)) &&
+      (ui.kind === "all" || (ui.kind === "fav" ? isFav(r) : ui.kind === "dinner" ? isDinner(r) : ui.kind === "quick" ? r.minutes <= 20 : !isDinner(r))));
+    return `<input class="find" type="search" id="find" placeholder="Search by name or ingredient" aria-label="Search recipes" value="${esc(ui.find)}">
+      <div class="chips" role="group" aria-label="Show">${[["all", "All"], ["dinner", "Dinners"], ["other", "Snacks and bits"], ["quick", "20 min or less"], ["fav", "Favourites"]].map(([k, t]) => `<button data-do="kind" data-k="${k}" aria-pressed="${ui.kind === k}">${t}</button>`).join("")}</div>
+      <div class="cards">${shown.map(r => `<a class="card" href="#recipe/${esc(r.id)}">${plate(r)}<span><b>${esc(r.name)}</b><small>${r.minutes} min · ${r.nutrition.kcal} kcal each${isFav(r) ? " · ♥" : ""}</small>${warn(r)}</span></a>`).join("") || '<p class="none">Nothing matches that.</p>'}</div>`;
+  },
+
+  recipe(id) {
+    const r = recipe(id);
+    if (!r) return store.book ? empty("🫥", "That recipe's gone", "It may have been removed.", '<a class="big" href="#recipes">All recipes</a>') : "";
+    const serves = ui.serves[id] || people(), k = serves / r.serves, n = r.nutrition, done = ui.cooked[id] ||= new Set(), start = weekStart();
+    const wanted = get(`want/${start}/${id}`), src = safeUrl(r.source?.url);
+    return `<section class="hero ${colour(r)}">${plate(r, "huge")}<h1>${esc(r.name)}</h1>
+        <p>${r.minutes} min${r.source?.by ? ` · from ${src ? `<a href="${esc(src)}" target="_blank" rel="noopener">${esc(r.source.by)}</a>` : esc(r.source.by)}` : ""}</p>
+        <button class="fav" data-do="fav" data-id="${esc(id)}" aria-pressed="${isFav(r)}" aria-label="Favourite">${icon("heart")}</button></section>
+      ${bad(r).map(a => `<p class="note bad">${esc(a.text)}</p>`).join("")}
+      ${r.amountsNote ? `<p class="note">${esc(r.amountsNote)}</p>` : ""}
+      <section class="block"><div class="row"><h2>Ingredients</h2><span class="row gap">Serves ${stepper(serves, "serves", `data-id="${esc(id)}"`)}</span></div>
+        <ul class="ings">${r.ingredients.map(i => `<li><b>${i.size && i.amount != null ? `${amountText(i.amount * k, "")} × ${esc(i.size)} ${esc(i.unit)}` : esc(amountText(i.amount == null ? null : i.amount * k, i.unit))}</b><span>${esc(i.item)}${i.note ? `<small>, ${esc(i.note)}</small>` : ""}</span></li>`).join("")}</ul></section>
+      <section class="block"><h2>Method</h2><ol class="steps">${r.steps.map((s, i) => `<li><button data-do="step" data-id="${esc(id)}" data-n="${i}" aria-pressed="${done.has(i)}"><i>${done.has(i) ? icon("tick") : i + 1}</i><span>${esc(s)}</span></button></li>`).join("")}</ol>
+        ${(r.tips || []).map(t => `<p class="note">${esc(t)}</p>`).join("")}</section>
+      <section class="block"><h2>Roughly, per person</h2><dl class="facts">${[["Energy", n.kcal + " kcal"], ["Protein", n.protein + "g"], ["Carbs", n.carbs + "g"], ["Fat", n.fat + "g"], ["Fibre", n.fibre + "g"], ["Salt", n.salt + "g"], ["Fruit and veg", `${n.veg} of 5`]].map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join("")}</dl><p class="small">Estimates, not lab results.</p></section>
+      <section class="block actions">
+        <button class="big" data-do="pickday" data-id="${esc(id)}">Put it on a day</button>
+        <button class="big plain" data-do="want" data-id="${esc(id)}" aria-pressed="${!!wanted}">${wanted ? "On the shopping list" : "Just add to shopping"}</button>
+        <label class="toggle"><span>Use when picking dinners</span><input type="checkbox" data-change="dinner" data-id="${esc(id)}" ${isDinner(r) ? "checked" : ""}></label>
+        <button class="quiet" data-do="hide" data-id="${esc(id)}">${icon("bin")} Remove this recipe</button></section>`;
+  },
+
+  plan() {
+    const start = weekStart(), days = weekDays(start), now = today(), pool = recipes().filter(r => isDinner(r) && !bad(r).length);
+    const got = days.map(d => recipe(get("plan/" + d)?.r)).filter(Boolean), avg = f => got.reduce((s, r) => s + r.nutrition[f], 0) / got.length;
+    const wants = all(`want/${start}/`).filter(([id]) => recipe(id));
+    return `${weekSwitch()}
+      <button class="big deal" data-do="deal" ${pool.length ? "" : "disabled"}>${days.some(d => get("plan/" + d)?.r) ? "Shuffle the unlocked days" : "Pick our dinners"}</button>
+      ${pool.length < 7 ? `<p class="note">${pool.length ? `There ${pool.length === 1 ? "is only 1 dinner" : `are only ${pool.length} dinners`} to pick from, so some days may stay empty.` : "There are no dinners to pick from yet. Send some links, or open a recipe and turn on “Use when picking dinners”."}</p>` : ""}
+      <ol class="week">${days.map(d => {
+        const p = get("plan/" + d), r = recipe(p?.r), past = d < now;
+        return `<li class="${past ? "past" : ""} ${d === now ? "now" : ""}"><button class="day" data-do="day" data-d="${d}">
+          <span class="when"><b>${dayName(d).slice(0, 3)}</b><small>${fromIso(d).getDate()}</small></span>
+          ${r ? plate(r) : `<span class="plate none" aria-hidden="true"><i>${p?.out ? "🥡" : ""}</i></span>`}
+          <span class="what"><b>${r ? esc(r.name) : p?.out ? "Not cooking" : "Nothing yet"}</b><small>${r ? `${r.minutes} min · for ${p.serves || people()}` : p?.out ? "Eating out, takeaway or leftovers" : past ? "" : "Tap to choose"}</small>${r ? warn(r) : ""}</span></button>
+          ${p && !past ? `<button class="lock" data-do="lock" data-d="${d}" aria-pressed="${!!p.lock}" aria-label="${p.lock ? "Unlock" : "Lock"} ${dayName(d)}">${icon(p.lock ? "lock" : "open")}</button>` : ""}</li>`;
+      }).join("")}</ol>
+      ${wants.length ? `<section class="block"><h2>Also shopping for</h2>${wants.map(([id, v]) => `<div class="row line"><a href="#recipe/${esc(id)}">${esc(recipe(id).name)}</a><span class="row gap">${stepper(v.serves, "wantserves", `data-id="${esc(id)}"`)}</span></div>`).join("")}</section>` : ""}
+      ${got.length ? `<section class="block"><h2>How the dinners balance</h2><div class="bars">${[["Fruit and veg", avg("veg"), 2.5, "portions"], ["Protein", avg("protein"), 28, "g"], ["Fibre", avg("fibre"), 10, "g"]].map(([t, v, goal, u]) => `<div><span>${t}</span><div class="bar"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div><b>${Math.round(v * 10) / 10}${u === "g" ? "g" : ""}</b></div>`).join("")}</div>
+        <p class="small">Average per person, per dinner. A full bar means a good share of the day's needs. Fish dinners: ${got.filter(r => r.protein === "fish").length}. All estimates.</p></section>` : ""}`;
+  },
+
+  shop() {
+    const start = weekStart(), lines = build(mealsIn(start)), tick = l => get(`tick/${start}/${l.key}`), extras = all("extra/").sort((a, b) => a[2] - b[2]);
+    const total = lines.filter(l => !l.staple).length + extras.length, done = lines.filter(l => !l.staple && isTicked(l, tick(l))).length + extras.filter(e => e[1].done).length;
+    const line = l => { const on = isTicked(l, tick(l)); return `<li><button data-do="tick" data-k="${esc(l.key)}" aria-pressed="${on}"><i>${on ? icon("tick") : ""}</i><span><b>${esc(l.item)}</b><small>${esc(l.for.join(", "))}</small></span><em>${parts(l).map(([n, u]) => l.size && u ? `${amountText(n, "")} × ${esc(l.size)}` : esc(amountText(n, u))).join(" + ")}</em></button></li>`; };
+    const group = (t, ls, note = "") => ls.length ? `<h3>${t}</h3>${note}<ul>${ls.sort((a, b) => isTicked(a, tick(a)) - isTicked(b, tick(b))).map(line).join("")}</ul>` : "";
+    return `${weekSwitch()}
+      <section class="ticket"><div class="row"><h2>To get</h2><b>${done} of ${total}</b></div><div class="bar"><i style="width:${total ? done / total * 100 : 0}%"></i></div>
+      ${AISLES.map(a => group(a, lines.filter(l => l.aisle === a && !l.staple))).join("")}
+      ${extras.length ? `<h3>Added by hand</h3><ul>${extras.map(([id, v]) => `<li><button data-do="extratick" data-id="${esc(id)}" aria-pressed="${!!v.done}"><i>${v.done ? icon("tick") : ""}</i><span><b>${esc(v.text)}</b></span></button></li>`).join("")}</ul>` : ""}
+      ${total ? "" : '<p class="none">Nothing yet. Plan some dinners, or add something below.</p>'}
+      ${group("Check the cupboard first", lines.filter(l => l.staple), '<p class="small">You may well have these already.</p>')}
+      <form class="add" data-submit="extra"><input id="extra" value="${esc(ui.extra)}" placeholder="Bin bags, milk…" aria-label="Add something else" autocomplete="off" maxlength="80"><button>Add</button></form>
+      ${extras.some(e => e[1].done) ? '<button class="quiet" data-do="clearextras">Clear the ticked ones added by hand</button>' : ""}</section>`;
+  },
+
+  links() {
+    const links = all("link/").sort((a, b) => b[2] - a[2]);
+    return `<section class="block"><p>Paste a link from TikTok, Instagram or any website. Or press Share there and choose <b>Tea?</b></p>
+      <form class="stack" data-submit="link"><input id="link" inputmode="url" placeholder="https://" aria-label="Link" autocomplete="off"><input id="linknote" placeholder="Note for Claude (optional)" aria-label="Note" autocomplete="off" maxlength="200"><button class="big">Send it</button></form></section>
+      ${links.length ? `<section class="block"><h2>${waiting().length ? `${waiting().length} waiting` : "All checked"}</h2>
+        ${waiting().length ? '<p class="small">Tell Claude “check recipes” and these will be turned into recipes.</p>' : ""}
+        <ul class="sent">${links.map(([id, v]) => { const a = book().links?.[id]; return `<li><span><b>${a?.recipe && recipe(a.recipe) ? `<a href="#recipe/${esc(a.recipe)}">${esc(recipe(a.recipe).name)}</a>` : `<a href="${esc(safeUrl(v.url))}" target="_blank" rel="noopener">${esc(v.url.replace(/^https?:\/\/(www\.)?/, ""))}</a>`}</b>
+          <small>${a?.problem ? esc(a.problem) : a ? "Added" : `Waiting · sent by ${esc(v.by || "someone")}`}</small>${v.note ? `<small>“${esc(v.note)}”</small>` : ""}</span><button class="lock" data-do="unlink" data-id="${esc(id)}" aria-label="Remove link">${icon("bin")}</button></li>`; }).join("")}</ul></section>` : ""}`;
+  },
+
+  settings() {
+    const hidden = book().recipes.filter(r => get("hide/" + r.id));
+    return `<section class="block"><h2>This phone</h2><p>Signed in as <b>${esc(store.name)}</b>. ${{ ok: "Everything's saved.", saving: "Saving…", offline: "No signal. Changes will be sent when it's back.", key: "The access key has stopped working. Sign out and enter a new one.", readonly: "The access key can read but not save. It needs Contents set to “Read and write”.", trouble: "GitHub isn't answering properly. It'll keep trying." }[store.status] || ""}</p></section>
+      <section class="block"><h2>Set up the other phone</h2><p>Open this app's address there, then scan this code with the camera and copy the text into the key box. Anyone who has the key can change your recipes and lists, so only show it to each other.</p>
+        <button class="big plain" data-do="qr">Show the key as a code</button><div id="qr"></div></section>
+      ${hidden.length ? `<section class="block"><h2>Removed recipes</h2>${hidden.map(r => `<div class="row line"><span>${esc(r.name)}</span><button class="quiet" data-do="unhide" data-id="${esc(r.id)}">Put back</button></div>`).join("")}</section>` : ""}
+      <section class="block"><button class="quiet" data-do="signout">Sign out of this phone</button><p class="small">Version ${VERSION}</p></section>`;
+  },
+};
+
+const welcome = () => `<section class="welcome"><span class="plate yellow huge" aria-hidden="true"><i>🍳</i></span><h1>What's for tea?</h1>
+  <form class="stack" data-submit="signin"><label>Your name<input id="name" autocomplete="off" maxlength="20" required></label>
+  <label>Access key<input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…" required></label>
+  <p id="oops" role="alert"></p><button class="big">Let me in</button></form>
+  <details><summary>Where do I get a key?</summary><p>If the other phone's already set up, go to Settings on it and show the key as a code. Otherwise ask Claude, who has the steps.</p></details></section>`;
+
+/* ---------- drawing ---------- */
+const route = () => { const [name, id] = decodeURIComponent(location.hash.slice(1)).split("/"); return screens[name] ? [name, id] : ["recipes"]; };
+function draw(moved) {
+  if (!store.key) { document.body.className = "out"; $("#top").innerHTML = $("#tabs").innerHTML = ""; if (!$("#key")) view.innerHTML = welcome(); return; }
+  // don't yank the page about while somebody's typing
+  const f = document.activeElement;
+  if (!moved && f?.matches?.("#view input:not([type=checkbox])") && f.value) { stale = true; return; }
+  stale = false;
+  const [name, id] = route(), y = scrollY, focus = f?.id;
+  document.body.className = "on-" + name;
+  const trouble = ["offline", "key", "readonly", "trouble"].includes(store.status);
+  $("#top").innerHTML = `${name === "recipe" ? `<button data-do="back" aria-label="Back">${icon("back")}</button>` : ""}<h1>${name === "recipe" ? "Recipe" : TITLES[name]}</h1>
+    ${trouble ? `<a class="status" href="#settings">${store.status === "offline" ? "Offline" : "Not saving"}</a>` : ""}<a href="#settings" aria-label="Settings">${icon("cog")}</a>`;
+  const n = waiting().length, tab = { recipe: "recipes" }[name] || name;
+  $("#tabs").innerHTML = [["recipes", "Recipes"], ["plan", "Plan"], ["shop", "Shopping"], ["links", "Send"]].map(([k, t]) => `<a href="#${k}" ${tab === k ? 'aria-current="page"' : ""}>${icon(k)}<span>${t}</span>${k === "links" && n ? `<i>${n}</i>` : ""}</a>`).join("");
+  view.innerHTML = screens[name](id);
+  if (moved) { scrollTo(0, 0); } else { scrollTo(0, y); if (focus) document.getElementById(focus)?.focus({ preventScroll: true }); }
+  awake(name === "recipe");
+}
+async function awake(on) {
+  try { if (on && !lock && !document.hidden) { lock = await navigator.wakeLock.request("screen"); lock.addEventListener("release", () => lock = null); } else if (!on && lock) { await lock.release(); } } catch {}
+}
+const showSheet = html => { sheet.innerHTML = html + '<button class="quiet close" data-do="close">Close</button>'; if (!sheet.open) sheet.showModal(); };
+const planned = (id, d) => ({ r: id, serves: get("plan/" + d)?.serves || people(), lock: true });
+
+function daySheet(d) {
+  const p = get("plan/" + d), r = recipe(p?.r);
+  showSheet(`<h2>${dayName(d)} ${shortDate(d)}</h2>
+    ${r ? `<a class="card" href="#recipe/${esc(r.id)}" data-do="close">${plate(r)}<span><b>${esc(r.name)}</b><small>Open the recipe</small></span></a><div class="row line"><span>Cooking for</span>${stepper(p.serves || people(), "dayserves", `data-d="${d}"`)}</div>` : ""}
+    <div class="pair"><button class="big plain" data-do="out" data-d="${d}">Not cooking</button>${p ? `<button class="big plain" data-do="clear" data-d="${d}">Clear it</button>` : ""}</div>
+    <h3>${r ? "Swap for" : "Choose"}</h3><div class="cards">${[...recipes()].sort((a, b) => isDinner(b) - isDinner(a) || a.name.localeCompare(b.name)).filter(x => x !== r).map(x => `<button class="card" data-do="choose" data-d="${d}" data-id="${esc(x.id)}">${plate(x)}<span><b>${esc(x.name)}</b><small>${x.minutes} min</small>${warn(x)}</span></button>`).join("") || '<p class="none">No other recipes yet.</p>'}</div>`);
+}
+
+/* ---------- what buttons do ---------- */
+const actions = {
+  back: () => history.length > 1 ? history.back() : location.hash = "recipes",
+  close: () => sheet.close(), undo: () => { undo?.(); undo = null; $("#toast").classList.remove("on"); },
+  week: b => { ui.week = +b.dataset.n; draw(); }, kind: b => { ui.kind = b.dataset.k; draw(); },
+  serves: b => { const id = b.dataset.id; ui.serves[id] = Math.max(1, Math.min(12, (ui.serves[id] || people()) + +b.dataset.by)); draw(); },
+  step: b => { const s = ui.cooked[b.dataset.id], n = +b.dataset.n; s.has(n) ? s.delete(n) : s.add(n); draw(); },
+  fav: b => { const k = "fav/" + b.dataset.id; set({ [k]: get(k) ? null : true }); },
+  hide: b => { change({ ["hide/" + b.dataset.id]: true }, "Removed. You can put it back in Settings."); location.hash = "recipes"; },
+  unhide: b => set({ ["hide/" + b.dataset.id]: null }),
+  want: b => { const id = b.dataset.id, k = `want/${weekStart()}/${id}`; const on = !get(k); change({ [k]: on ? { serves: ui.serves[id] || people() } : null }, on ? `Added to ${ui.week ? "next" : "this"} week's shopping` : "Taken off the shopping list"); },
+  wantserves: b => { const k = `want/${weekStart()}/${b.dataset.id}`, n = get(k).serves + +b.dataset.by; n < 1 ? change({ [k]: null }, "Taken off the shopping list") : set({ [k]: { serves: Math.min(12, n) } }); },
+  day: b => daySheet(b.dataset.d),
+  dayserves: b => { const k = "plan/" + b.dataset.d, p = get(k); set({ [k]: { ...p, serves: Math.max(1, Math.min(12, (p.serves || people()) + +b.dataset.by)) } }); daySheet(b.dataset.d); },
+  lock: b => { const k = "plan/" + b.dataset.d, p = get(k); set({ [k]: { ...p, lock: !p.lock } }); },
+  choose: b => { sheet.close(); change({ ["plan/" + b.dataset.d]: planned(b.dataset.id, b.dataset.d) }, `${dayName(b.dataset.d)} sorted, and locked`); },
+  out: b => { sheet.close(); change({ ["plan/" + b.dataset.d]: { out: true, lock: true } }, `Not cooking on ${dayName(b.dataset.d)}`); },
+  clear: b => { sheet.close(); change({ ["plan/" + b.dataset.d]: null }, `${dayName(b.dataset.d)} cleared`); },
+  pickday: b => { const id = b.dataset.id, days = [...weekDays(weekStart(0)), ...weekDays(weekStart(1))].filter(d => d >= today());
+    showSheet(`<h2>Which day?</h2><div class="days">${days.map(d => { const p = get("plan/" + d); return `<button data-do="choose" data-id="${esc(id)}" data-d="${d}"><b>${dayName(d)}</b><small>${shortDate(d)}</small><span>${p?.r ? esc(recipe(p.r)?.name || "") : p?.out ? "Not cooking" : "Free"}</span></button>`; }).join("")}</div>`); },
+  deal() {
+    const start = weekStart(), days = weekDays(start), pool = recipes().filter(r => isDinner(r) && !bad(r).length);
+    const slots = days.map(d => { const p = get("plan/" + d), open = d >= today() && !p?.lock; return { date: d, open, fixed: open ? null : recipe(p?.r) || null }; });
+    if (!slots.some(s => s.open)) return toast("Every day left is locked. Unlock one first.");
+    const recent = new Set(weekDays(addDays(start, -7)).map(d => get("plan/" + d)?.r).filter(Boolean));
+    const week = deal(slots, pool, { favs: new Set(pool.filter(isFav).map(r => r.id)), recent, weekend: days.map((_, i) => i > 4) });
+    change(Object.fromEntries(slots.flatMap((s, i) => s.open ? [["plan/" + s.date, week[i] ? { r: week[i].id, serves: get("plan/" + s.date)?.serves || people() } : null]] : [])), "Dinners picked");
+  },
+  tick: b => { const start = weekStart(), l = build(mealsIn(start)).find(x => x.key === b.dataset.k), k = `tick/${start}/${b.dataset.k}`; if (l) set({ [k]: isTicked(l, get(k)) ? null : l.sums }); },
+  extratick: b => { const k = "extra/" + b.dataset.id, v = get(k); set({ [k]: { ...v, done: !v.done } }); },
+  clearextras: () => change(Object.fromEntries(all("extra/").filter(e => e[1].done).map(e => ["extra/" + e[0], null])), "Cleared"),
+  unlink: b => change({ ["link/" + b.dataset.id]: null }, "Link removed"),
+  async qr(b) { const { default: qrcode } = await import("./qrcode.js"); const q = qrcode(0, "M"); q.addData(store.key); q.make(); $("#qr").innerHTML = q.createSvgTag({ cellSize: 4, margin: 16, scalable: true }); b.hidden = true; },
+  signout: () => { if (confirm(store.dirty ? "Some changes haven't been saved yet and will be lost. Sign out anyway?" : "Sign out of this phone? Your recipes stay safe.")) signOut(); },
+};
+function sendLink(text, note = "") {
+  const url = findUrl(text);
+  if (!url) { toast("That doesn't have a link in it."); return false; }
+  if (all("link/").some(([, v]) => v.url === url)) { toast("You've already sent that one."); return true; }
+  change({ ["link/" + uid()]: { url, note: note.trim(), by: store.name } }, "Sent. It'll wait here until Claude checks it.");
+  return true;
+}
+const submits = {
+  link() { if (sendLink($("#link").value, $("#linknote").value)) { $("#link").value = $("#linknote").value = ""; draw(true); } },
+  extra() { const text = $("#extra").value.trim(); if (!text) return; ui.extra = $("#extra").value = ""; set({ ["extra/" + uid()]: { text, done: false } }); $("#extra")?.focus({ preventScroll: true }); },
+  async signin(form) {
+    const key = $("#key").value.trim(), name = $("#name").value.trim(), b = form.querySelector("button"); b.disabled = true; $("#oops").textContent = "Checking…";
+    const got = await tryKey(key); b.disabled = false;
+    if (got !== "ok") { $("#oops").textContent = { badkey: "GitHub doesn't recognise that key. Check that all of it was copied.", cantsee: "That key works, but it can't see your recipes. It needs access to recipe-data.", offline: "Can't reach GitHub. Check your signal and try again." }[got] || "GitHub isn't answering properly. Try again in a minute."; return; }
+    signIn(key, name); draw(true); begin();
+  },
+};
+document.addEventListener("click", e => { const b = e.target.closest("[data-do]"); if (b && !b.disabled) actions[b.dataset.do]?.(b); else if (e.target === sheet) sheet.close(); });
+document.addEventListener("submit", e => { e.preventDefault(); submits[e.target.dataset.submit]?.(e.target); });
+document.addEventListener("change", e => { const c = e.target.dataset?.change; if (c === "dinner") set({ ["dinner/" + e.target.dataset.id]: e.target.checked }); });
+document.addEventListener("input", e => {
+  if (e.target.id === "extra") ui.extra = e.target.value;
+  if (e.target.id === "find") { ui.find = e.target.value; const t = document.createElement("div"); t.innerHTML = screens.recipes(); $(".cards")?.replaceWith(t.querySelector(".cards")); }
+});
+document.addEventListener("focusout", () => setTimeout(() => { if (stale) draw(); }, 150));
+document.addEventListener("visibilitychange", () => { if (!document.hidden && store.key) draw(); });
+addEventListener("hashchange", () => { if (sheet.open) sheet.close(); draw(true); });
+
+/* ---------- off we go ---------- */
+function takeShare() {
+  let text = null;
+  try { text = sessionStorage.getItem("tea.share"); sessionStorage.removeItem("tea.share"); } catch {}
+  if (!text) return;
+  history.replaceState(null, "", location.pathname + "#links"); draw(true); sendLink(text);
+}
+function begin() { start(); takeShare(); }
+const q = new URLSearchParams(location.search);
+if (q.has("share_text") || q.has("share_url") || q.has("share_title")) {
+  try { sessionStorage.setItem("tea.share", [q.get("share_url"), q.get("share_text"), q.get("share_title")].filter(Boolean).join(" ")); } catch {}
+  history.replaceState(null, "", location.pathname + "#links");
+}
+store.listeners.add(() => draw());
+draw(true);
+if (store.key) begin();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
