@@ -3,9 +3,9 @@
   "start_url": "./", "scope": "./", "display": "standalone", "orientation": "portrait",
   "background_color": "#2447c6", "theme_color": "#2447c6", "lang": "en-GB",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "icons/teapot-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/teapot-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/teapot-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "share_target": { "action": "./", "method": "GET", "params": { "title": "share_title", "text": "share_text", "url": "share_url" } }
 }
