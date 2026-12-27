@@ -1,6 +1,6 @@
 import test from "node:test"; import assert from "node:assert/strict";
 import { merge, prune } from "../js/merge.js"; import { deal, avoids } from "../js/planner.js";
-import { shiftOn, shopDays } from "../js/rota.js"; import { pickTrips, split, got } from "../js/trips.js"; import { build, isTicked, parts } from "../js/shopping.js"; import { findUrl, monday, weekDays, tidy, amountText } from "../js/util.js";
+import { shiftOn, shopDays } from "../js/rota.js"; import { easter, eventsOn, comingUp, suits, shopsShut } from "../js/days.js"; import { pickTrips, split, got } from "../js/trips.js"; import { build, isTicked, parts } from "../js/shopping.js"; import { findUrl, monday, weekDays, tidy, amountText } from "../js/util.js";
 const R = (id, protein, veg = 2, extra = {}) => ({ id, name: id, serves: 2, minutes: 30, protein, nutrition: { kcal: 600, protein: 30, veg, fibre: 8, satfat: 5, salt: 1 }, ingredients: [{ item: "onions", amount: 1, unit: "" }], ...extra });
 test("merge: newest wins, either order", () => {
   const a = { x: { v: 1, t: 1 }, y: { v: 1, t: 5 } }, b = { x: { v: 2, t: 2 }, y: { v: 0, t: 4 }, z: { v: 1, t: 1 } };
@@ -64,4 +64,16 @@ test("trips: sensible days, and ticks that survive a change of trips", () => {
   assert.ok(got(of("sooner", "onions"), { g: 200 }) && !got(of(sa, "onions"), { g: 200 }));
   assert.equal(split(meals, [we], tu).find(x => x.when === we).lines.find(l => l.key === "mince").freeze, sa); assert.equal(of(we, "chicken").freeze, null);
   const sum = bs => bs.flatMap(x => x.lines).filter(l => l.key === "onions").reduce((s, l) => s + l.sums.g, 0); assert.equal(sum(b), 400); assert.equal(sum(split(meals, [], tu)), 400);
+});
+test("special days", () => {
+  assert.deepEqual([2026, 2027, 2028, 2029, 2030].map(easter), ["2026-04-05", "2027-03-28", "2028-04-16", "2029-04-01", "2030-04-21"]);
+  const bank = y => { const out = []; for (let d = new Date(Date.UTC(y, 0, 1, 12)); d.getUTCFullYear() === y; d.setUTCDate(d.getUTCDate() + 1)) { const s = d.toISOString().slice(0, 10); if (eventsOn(s).some(e => e.bank)) out.push(s.slice(5)); } return out; };
+  assert.deepEqual(bank(2027), ["01-01", "03-26", "03-29", "05-03", "05-31", "08-30", "12-25", "12-26", "12-27", "12-28"]);
+  assert.deepEqual(bank(2026), ["01-01", "04-03", "04-06", "05-04", "05-25", "08-31", "12-25", "12-26", "12-28"]);
+  assert.deepEqual(bank(2028), ["01-01", "01-03", "04-14", "04-17", "05-01", "05-29", "08-28", "12-25", "12-26"]);
+  assert.equal(eventsOn("2027-02-09")[0].name, "Pancake Day"); assert.ok(shopsShut("2027-03-28") && !shopsShut("2027-03-29"));
+  const dates = [{ on: "03-05", name: "Sam's birthday" }]; assert.equal(eventsOn("2030-03-05", dates)[0].name, "Sam's birthday"); assert.equal(comingUp("2027-02-28", dates).days, 5); assert.equal(comingUp("2027-01-01", dates), null);
+  const pool = [R("a", "fish"), R("b", "veg", 2, { minutes: 90 }), R("Steak", "red meat")], fav = r => r.id !== "Steak";
+  for (let n = 0; n < 20; n++) { assert.ok(fav(suits([{ treat: true }], pool, fav, false))); assert.equal(suits([{ treat: true }], pool, fav, true).id, "a"); assert.equal(suits(eventsOn("2027-02-14"), pool, fav, false).id, "Steak"); }
+  assert.equal(suits([], pool, fav, false), null); assert.equal(suits([{ treat: true }], pool, () => false, false), null);
 });
