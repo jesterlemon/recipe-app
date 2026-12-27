@@ -48,6 +48,7 @@ test("shifts: read, and late ones get quick teas", () => {
   assert.deepEqual(days.map(d => shiftOn(rota, d)?.kind), ["late", "early", "off", "mid", "late", "off", undefined]);
   assert.equal(shiftOn(rota, days[0]).text, "Sam: 11:30am to 8pm"); assert.equal(shiftOn(undefined, days[0]), null);
   assert.deepEqual(shopDays(rota, days, days[2]), [days[2], days[5]]);
+  assert.deepEqual(shopDays({ who: "Sam", days: { "2027-01-10": "0900-1730", "2027-01-09": "0900-1730" } }, days, days[0]), ["2027-01-09"]);
   const pool = [...Array(12)].map((_, i) => R("r" + i, ["fish", "veg", "poultry", "red meat"][i % 4], 2, { minutes: i < 3 ? 25 : 90 })), slots = days.map(d => ({ date: d, fixed: null, open: true }));
   for (let n = 0; n < 40; n++) { const w = deal(slots, pool, { shifts: days.map(d => shiftOn(rota, d)?.kind) }); assert.ok(w[0].minutes <= 30 && w[4].minutes <= 30); assert.equal(new Set(w.map(r => r.id)).size, 7); }
 });

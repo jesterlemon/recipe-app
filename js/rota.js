@@ -11,5 +11,6 @@ export function shiftOn(rota, day) {
   const end = mins(m[2]);
   return { kind: end >= LATE ? "late" : end <= EARLY ? "early" : "mid", end, text: `${rota.who}: ${clock(m[1])} to ${clock(m[2])}` };
 }
-// The days with time for the shops: finishing early, or off. Late and middling days are left out.
-export const shopDays = (rota, days, from) => days.filter(d => d >= from && ["early", "off"].includes(shiftOn(rota, d)?.kind));
+// The days with time for the shops: finishing early, or off. Late and middling days are left out,
+// and so are Sundays at work: big shops shut by late afternoon.
+export const shopDays = (rota, days, from) => days.filter(d => { const k = d >= from && shiftOn(rota, d)?.kind; return k === "off" || (k === "early" && new Date(d + "T12:00Z").getUTCDay() !== 0); });
