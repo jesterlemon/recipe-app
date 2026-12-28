@@ -9,7 +9,7 @@ export function weigh(p, night) {
   if (p.kind === "film" && night.late && (p.mins || 120) > LATE_FILM) return 0;
   const g = p.genres || [];
   if (night.themes?.some(t => g.includes(t))) return 6;
-  return g.includes("holiday") ? .05 : 1;   // Christmas films keep for Christmas
+  return g.includes("holiday") ? .05 : p.w || 1;   // Christmas films keep for Christmas
 }
 export function pickFor(d, night, pool, taken = new Set(), rnd) {
   const u = k => Math.max(1e-9, rnd ? rnd() : mix(d + "|" + k)), kinds = share(night);

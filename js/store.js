@@ -35,7 +35,7 @@ export async function tryKey(key) {
   finally { store.key = old; }
 }
 export function signIn(key, name) { store.key = key; store.name = name; write("key", key); write("name", name); navigator.storage?.persist?.(); }
-export function signOut() { ["key", "name", "shared", "book", "dirty"].forEach(k => write(k, null)); location.hash = ""; location.reload(); }
+export function signOut() { ["key", "name", "shared", "book", "dirty", "trakt", "telly"].forEach(k => write(k, null)); location.hash = ""; location.reload(); }
 
 export const get = k => store.shared[k]?.v ?? null;
 export const all = prefix => Object.entries(store.shared).filter(([k, e]) => k.startsWith(prefix) && e.v !== null).map(([k, e]) => [k.slice(prefix.length), e.v, e.t]);

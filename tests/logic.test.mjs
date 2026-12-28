@@ -92,25 +92,29 @@ test("out of a cupboard thing: bought once, on the first day that needs it", () 
   assert.deepEqual(at(["butter", "cumin", "salt"]), { milk: [we, 5, 5], butter: [we, 50, 50], cumin: [sa, 2, 2], salt: ["sooner", 2, 2] });
   assert.deepEqual(at(["butter"], []).butter, ["sooner", 50, 50]);
 });
-test("telly: right shows even when Trakt's list has gaps, UK days, lines and faults", async () => {
+test("telly: signed in, everything on Trakt counts, and nothing already seen is suggested", async () => {
   const { fetchTelly, onDay } = await import("../js/telly.js");
-  const S = (n, slug, status) => ({ title: slug.toUpperCase(), status, ids: { slug, trakt: n } }), bare = ({ status, ...s }) => s;
-  const weekly = S(1, "weekly", "returning series"), done = S(2, "done", "ended"), gap = S(3, "gap", "returning series"), old = S(4, "old", "returning series"), ghost = S(5, "ghost", "canceled");
-  const E = (season, number, first_aired) => ({ season, number, first_aired }), asked = [];
-  const site = { "/shows/weekly/next_episode": E(2, 4, "2026-12-28T21:00:00Z"), "/shows/weekly/seasons/2": [E(2, 3, "2026-12-01T21:00:00Z"), E(2, 4, "2026-12-28T21:00:00Z"), E(2, 5, "2027-01-04T21:00:00Z"), E(2, 6, null)],
-    "/shows/gap/next_episode": E(1, 1, "2026-12-31T08:00:00Z"), "/shows/gap/seasons/1": [1, 2, 3].map(n => E(1, n, "2026-12-31T08:00:00Z")), "/shows/3": gap, "/shows/4": old, "/shows/5": ghost };
-  const reply = b => ({ ok: true, status: 200, json: async () => b });
-  const get = async u => { const p = new URL(u), k = p.pathname, page = p.searchParams.get("page"); asked.push(k);
-    if (k === "/users/u/watched/shows") return reply(p.searchParams.get("extended") === "min" ? { 1: {}, 4: {}, 99: {} } : [weekly, done].map(show => ({ show })));   // the same page again and again
-    if (k === "/users/u/history/shows") return reply(page === "1" ? [{ id: 9, show: bare(gap) }] : page === "2" ? [{ id: 8, show: bare(ghost) }] : []);
-    return site[k] ? reply(site[k]) : { ok: false, status: k.endsWith("next_episode") ? 204 : 404 }; };
-  const got = await fetchTelly({ user: "u", key: "k", added: [{ id: "mine", title: "Mine" }] }, "2026-12-28", get), { eps, shows, known } = got;
-  assert.deepEqual(shows.map(s => s.id).sort(), ["gap", "mine", "old", "weekly"]); assert.ok(got.walked && !asked.some(a => /done|ghost/.test(a)));
+  const S = (n, slug, status = "returning series", x) => ({ title: slug.toUpperCase(), status, first_aired: "2020-01-01T00:00:00Z", ids: { slug, trakt: n }, ...x }), F = (n, slug, x) => ({ title: slug, released: "2020-01-01", runtime: 100, ids: { slug, trakt: n }, ...x });
+  const E = (season, number, first_aired) => ({ season, number, first_aired }), U = (show, s, e, at, completed = 5) => ({ show, progress: { completed, last_watched_at: at, next_episode: s ? E(s, e, "2021-01-01T00:00:00Z") : null } });
+  const weekly = S(1, "weekly"), ended = S(2, "ended", "ended"), seenall = S(3, "seenall", "ended"), dusty = S(4, "dusty", "ended"), late = S(6, "late");
+  const site = { "/sync/watched/shows": [weekly, ended, seenall, dusty].map(show => ({ show })), "/sync/progress/up_next": [U(weekly, 2, 4, "2026-12-20T20:00:00Z"), U(ended, 1, 7, "2026-12-01T20:00:00Z"), U(dusty, 1, 2, "2022-01-01T20:00:00Z"), U(seenall, 0)],
+    "/sync/watched/movies": { 11: {} }, "/users/me/watchlist/movies": [{ type: "movie", movie: F(10, "fine") }, { type: "movie", movie: F(12, "unreleased", { released: "2028-01-01" }) }], "/users/me/watchlist/shows": [{ type: "show", show: S(7, "fresh") }],
+    "/users/me/lists": [{ name: "Ebbie List - TV", ids: { slug: "ebbie-list-tv", trakt: 70 } }, { name: "Ebbie List - Movies", ids: { slug: "ebbie-list-movies", trakt: 71 } }, { name: "Other", ids: { slug: "other", trakt: 72 } }],
+    "/users/me/lists/70/items/movie,show": [{ type: "show", show: seenall }, { type: "show", show: dusty }, { type: "show", show: S(8, "listed") }], "/users/me/lists/71/items/movie,show": [{ type: "movie", movie: F(11, "seenfilm") }, { type: "movie", movie: F(13, "listfilm") }],
+    "/shows/weekly/next_episode": E(2, 4, "2026-12-28T21:00:00Z"), "/shows/weekly/seasons/2": [E(2, 3, "2026-12-01T21:00:00Z"), E(2, 4, "2026-12-28T21:00:00Z"), E(2, 5, "2027-01-04T21:00:00Z"), E(2, 6, null)],
+    "/shows/late/next_episode": E(1, 1, "2026-12-31T08:00:00Z"), "/shows/late/seasons/1": [1, 2, 3].map(n => E(1, n, "2026-12-31T08:00:00Z")) };
+  const asked = [], reply = b => ({ ok: true, status: 200, json: async () => b });
+  const get = async (u, o) => { const p = new URL(u), k = decodeURIComponent(p.pathname); asked.push(k); if (o.headers.Authorization !== "Bearer good") return { ok: false, status: 401 }; return site[k] ? reply(site[k]) : { ok: false, status: k.endsWith("next_episode") ? 204 : 404 }; };   // every page is page 1 again
+  const token = async stale => stale ? "good" : "tired";   // a tired token gets swapped once
+  const opts = { key: "k", token, added: [{ id: "late", title: "LATE" }], useList: id => id.startsWith("ebbie") };
+  const { eps, shows, picks, lists, missed, seen } = await fetchTelly(opts, "2026-12-28", get);
+  assert.deepEqual(picks.map(p => [p.key, p.kind, p.ep || ""].join()).sort(), ["m:fine,film,", "m:listfilm,film,", "s:dusty,going,S1 E2", "s:ended,going,S1 E7", "s:fresh,new,", "s:listed,new,", "s:weekly,going,S2 E4"]);
+  assert.deepEqual(shows.map(s => s.id).sort(), ["dusty", "ended", "late", "weekly"]); assert.equal(seen, 4); assert.deepEqual(missed, []); assert.deepEqual(lists.map(l => l.count), [3, 2, undefined]); assert.ok(!asked.some(a => /ended\/next|72/.test(a)));
   const on = d => onDay(eps, d).map(t => [t.title, t.ep, t.time].join("|"));
-  assert.deepEqual(on("2026-12-31"), ["GAP|S1 E1–3|"]); assert.equal(on("2026-12-28")[0].slice(0, 12), "WEEKLY|S2 E4"); assert.equal(on("2027-01-04").length, 1); assert.deepEqual(onDay(eps, "2026-12-31", id => id === "gap"), []);
-  asked.length = 0; const again = await fetchTelly({ user: "u", key: "k", known, deep: false }, "2026-12-28", get); assert.equal(again.shows.length, 3); assert.ok(!asked.includes("/shows/3") && asked.filter(a => a.includes("history")).length <= 3);
-  for (const [status, code] of [[401, "private"], [403, "badkey"], [429, "busy"]]) await assert.rejects(fetchTelly({ user: "u", key: "k" }, "2026-12-28", async () => ({ ok: false, status }), async () => {}), e => e.code === code);
-  await assert.rejects(fetchTelly({ user: "u", key: "k" }, "2026-12-28", async () => { throw new TypeError(); }), e => e.code === "blocked");
+  assert.deepEqual(on("2026-12-31"), ["LATE|S1 E1–3|"]); assert.equal(on("2026-12-28")[0].slice(0, 12), "WEEKLY|S2 E4"); assert.equal(on("2027-01-04").length, 1);
+  delete site["/users/me/lists"]; assert.deepEqual((await fetchTelly(opts, "2026-12-28", get)).missed, ["your lists"]);
+  for (const [status, code] of [[401, "signin"], [403, "badkey"], [429, "busy"]]) await assert.rejects(fetchTelly(opts, "2026-12-28", async () => ({ ok: false, status }), async () => {}), e => e.code === code);
+  await assert.rejects(fetchTelly(opts, "2026-12-28", async () => { throw new TypeError(); }), e => e.code === "blocked");
 });
 test("cooking turns: lates go to one, earlies to the other, and it evens out", async () => {
   const { cooks } = await import("../js/viewing.js");
@@ -130,13 +134,4 @@ test("viewing: both phones agree, no repeats, short films on lates, Christmas fi
   const late = many({ late: true }), free = many({ free: true }), xmas = many({ free: true, themes: themes("2026-12-20") });
   assert.ok(late.every(p => p.mins <= 110)); assert.ok(films(free) > films(late) * 2); assert.ok(free.filter(p => p.key.includes("xmas")).length < 25); assert.ok(xmas.filter(p => p.key.includes("xmas")).length > 80);
   assert.equal(week([{ ...days[0], saved: { key: "film3", kind: "film" } }], pool).get(days[0].d).title, "film3"); assert.equal(week(days, []).get(days[0].d), null);
-});
-test("viewing: next episode to watch, finished shows left out, unreleased films left out", async () => {
-  const { fetchPicks } = await import("../js/telly.js");
-  const S = (n, slug, x) => ({ title: slug, ids: { trakt: n, slug }, first_aired: "2020-01-01T00:00:00Z", ...x }), H = (id, show, season, number, watched_at = "2026-12-20T20:00:00Z") => ({ id, show, episode: { season, number }, watched_at });
-  const site = { "/u/history/shows": [H(3, S(1, "mid"), 1, 4), H(2, S(1, "mid"), 1, 3), H(1, S(2, "edge"), 1, 8), H(0, S(3, "over"), 2, 6), H(5, S(4, "stale"), 1, 1, "2026-01-01T00:00:00Z")],
-    "/shows/mid/seasons": [{ number: 1, aired_episodes: 8 }], "/shows/edge/seasons": [{ number: 0, aired_episodes: 3 }, { number: 1, aired_episodes: 8 }, { number: 2, aired_episodes: 1 }], "/shows/over/seasons": [{ number: 2, aired_episodes: 6 }], "/shows/hand/seasons": [{ number: 1, aired_episodes: 5 }], "/shows/hand": S(9, "hand"),
-    "/u/watchlist/movies": [{ movie: { title: "Out", ids: { slug: "out" }, released: "2020-01-01", runtime: 100 } }, { movie: { title: "Not yet", ids: { slug: "notyet" }, released: "2028-01-01" } }], "/u/watchlist/shows": [{ show: S(1, "mid") }, { show: S(7, "fresh") }] };
-  const got = await fetchPicks(async p => site[p.split("?")[0]] ?? null, "/u", "2026-12-28", [{ id: "hand" }]);
-  assert.deepEqual(got.map(p => [p.key, p.kind, p.ep || ""].join()), ["s:edge,going,S2 E1", "s:hand,going,S1 E1", "s:mid,going,S1 E5", "m:out,film,", "s:fresh,new,"]);
 });
