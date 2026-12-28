@@ -1,16 +1,16 @@
 // New episodes of the shows you've been watching, read from a public Trakt profile. Only the app's ID is needed, no sign-in.
 import { iso, addDays } from "./util.js";
-const API = "https://api.trakt.tv", MONTHS = 18;
+const API = "https://api.trakt.tv";
 const oops = code => Object.assign(new Error(code), { code });
 
-// the shows worth asking about: watched in the last year and a half, not finished for good
-export function watching(rows, now = Date.now()) {
-  const from = now - MONTHS * 30.5 * 864e5, seen = new Map();
+// the shows worth asking about: anything watched that could still come back, latest first
+export function watching(rows) {
+  const seen = new Map();
   for (const w of rows) {
     const id = w.show?.ids?.slug || w.show?.ids?.trakt;
-    if (id && Date.parse(w.last_watched_at) >= from && !["ended", "canceled"].includes(w.show.status)) seen.set(String(id), { id: String(id), title: w.show.title, last: w.last_watched_at });
+    if (id && !["ended", "canceled", "cancelled"].includes(w.show.status)) seen.set(String(id), { id: String(id), title: w.show.title, last: w.last_watched_at || "", sure: !!w.show.status });
   }
-  return [...seen.values()].sort((a, b) => b.last.localeCompare(a.last)).slice(0, 80);
+  return [...seen.values()].sort((a, b) => b.last.localeCompare(a.last)).slice(0, 250);
 }
 // Trakt's times are UTC. The phone's own clock turns a Sunday night in New York into a Monday here.
 export const airing = (show, eps, from, to) => eps.filter(e => e.season > 0 && e.first_aired).map(e => {
@@ -37,19 +37,20 @@ export async function fetchTelly({ user, key }, today, get = fetch) {
   };
   const rows = [];
   for (let page = 1, seen = 0; page <= 12; page++) {
-    const got = await ask(`/users/${encodeURIComponent(user)}/watched/shows?page=${page}&limit=250`) || [];
+    const got = await ask(`/users/${encodeURIComponent(user)}/watched/shows?extended=full&page=${page}&limit=250`) || [];
     rows.push(...got); const n = new Set(rows.map(r => r.show?.ids?.trakt)).size;
     if (!got.length || n === seen) break; seen = n;
   }
-  const shows = watching(rows), queue = [...shows], eps = [], to = addDays(today, 14);
+  const shows = watching(rows), queue = [...shows], eps = [], to = addDays(today, 14), live = new Set();
   const work = async () => {
     for (let s; (s = queue.shift());) try {
       const next = await ask(`/shows/${s.id}/next_episode?extended=full`);
+      if (next) live.add(s.id);
       if (!next?.first_aired || iso(new Date(next.first_aired)) > to) continue;
       const season = await ask(`/shows/${s.id}/seasons/${next.season}?extended=full`) || [];
       eps.push(...airing(s, season.length ? season : [next], addDays(today, -7), to));
     } catch (e) { if (e.code !== "missing") { queue.length = 0; throw e; } }
   };
   await Promise.all([work(), work(), work()]);
-  return { eps, shows: shows.map(({ id, title }) => ({ id, title })) };
+  return { eps, shows: shows.filter(s => s.sure || live.has(s.id)).map(({ id, title }) => ({ id, title })) };
 }

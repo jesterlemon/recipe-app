@@ -37,7 +37,7 @@ const shortDate = d => fromIso(d).toLocaleDateString("en-GB", { day: "numeric", 
 /* ---------- telly ---------- */
 const TV = "tea.telly";
 let tv = (() => { try { return JSON.parse(localStorage.getItem(TV)) || {}; } catch { return {}; } })(), tvBusy = false;
-const tvUser = () => book().household?.telly?.user, tvKey = () => get("tv/key") || "", tvId = () => `${tvUser()}/${tvKey()}`;
+const tvUser = () => book().household?.telly?.user, tvKey = () => get("tv/key") || "", tvId = () => `2/${tvUser()}/${tvKey()}`;
 const tvOn = d => tvKey() && tv.id === tvId() ? onDay(tv.eps || [], d, id => !!get("tvhide/" + id)) : [];
 async function telly(force) {
   if (!tvUser() || !tvKey() || tvBusy || navigator.onLine === false) return;
