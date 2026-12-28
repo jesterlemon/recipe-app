@@ -18,6 +18,8 @@ let undo = null, toastTimer = 0, lock = null, stale = false;
 /* ---------- the data, as the screens want it ---------- */
 const book = () => store.book || { recipes: [], links: {}, household: {} };
 const people = () => book().household?.people || 2;
+// A count saved before the household's usual number last changed gives way to the new one.
+const servesOf = key => { const e = store.shared[key]; return e?.v?.serves && e.t >= (book().household?.peopleSince || 0) ? e.v.serves : people(); };
 const avoidList = () => book().household?.avoid || [];
 const recipes = () => book().recipes.filter(r => !get("hide/" + r.id));
 const recipe = id => book().recipes.find(r => r.id === id);
@@ -29,8 +31,8 @@ const bad = r => avoids(r, avoidList());
 const weekStart = (n = ui.week) => addDays(monday(today()), n * 7);
 const waiting = () => all("link/").filter(([id]) => !book().links?.[id]);
 const mealsIn = start => [
-  ...weekDays(start).map(d => [d, get("plan/" + d)]).filter(([, p]) => p?.r).map(([date, p]) => ({ date, recipe: recipe(p.r), serves: p.serves || people() })),
-  ...all(`want/${start}/`).map(([id, v]) => ({ recipe: recipe(id), serves: v.serves })),
+  ...weekDays(start).map(d => [d, get("plan/" + d)]).filter(([, p]) => p?.r).map(([date, p]) => ({ date, recipe: recipe(p.r), serves: servesOf("plan/" + date) })),
+  ...all(`want/${start}/`).map(([id, v]) => ({ recipe: recipe(id), serves: servesOf(`want/${start}/${id}`) })),
 ].filter(m => m.recipe);
 
 const dayName = d => fromIso(d).toLocaleDateString("en-GB", { weekday: "long" });
@@ -175,11 +177,11 @@ const screens = {
         return `<li class="${past ? "past" : ""} ${d === now ? "now" : ""}"><button class="day" data-do="day" data-d="${d}">
           <span class="when"><b>${dayName(d).slice(0, 3)}</b><small>${fromIso(d).getDate()}</small></span>
           ${r ? plate(r) : `<span class="plate none" aria-hidden="true"><i>${p?.out ? "🥡" : ""}</i></span>`}
-          <span class="what">${events(d).map(e => `<small class="event">${e.emoji} ${esc(e.name)}</small>`).join("")}<b>${r ? esc(r.name) : p?.out ? "Not cooking" : "Nothing yet"}</b><small>${r ? `${r.minutes} min · for ${p.serves || people()}` : p?.out ? "Eating out, takeaway or leftovers" : past ? "" : "Tap to choose"}</small>${shiftLine(d, r, past)}${trips.includes(d) ? `<small class="shift shopday">🛒 ${shopWhen(d)}</small>` : ""}${tvOn(d).map(t => `<small class="shift telly">📺 ${esc(t.title)} ${t.ep}${t.time ? `, ${t.time}` : ""}</small>`).join("")}${r ? warn(r) : ""}</span></button>
+          <span class="what">${events(d).map(e => `<small class="event">${e.emoji} ${esc(e.name)}</small>`).join("")}<b>${r ? esc(r.name) : p?.out ? "Not cooking" : "Nothing yet"}</b><small>${r ? `${r.minutes} min · for ${servesOf("plan/" + d)}` : p?.out ? "Eating out, takeaway or leftovers" : past ? "" : "Tap to choose"}</small>${shiftLine(d, r, past)}${trips.includes(d) ? `<small class="shift shopday">🛒 ${shopWhen(d)}</small>` : ""}${tvOn(d).map(t => `<small class="shift telly">📺 ${esc(t.title)} ${t.ep}${t.time ? `, ${t.time}` : ""}</small>`).join("")}${r ? warn(r) : ""}</span></button>
           ${p && !past ? `<button class="lock" data-do="lock" data-d="${d}" aria-pressed="${!!p.lock}" aria-label="${p.lock ? "Unlock" : "Lock"} ${dayName(d)}">${icon(p.lock ? "lock" : "open")}</button>` : ""}${nightRow(d, r, past, turns.get(d), watch.get(d))}</li>`;
       }).join("")}</ol>
       ${crew() && share.length ? `<p class="note">🧑‍🍳 Cooking this week: ${crew().map((n, i) => `<b>${esc(n)}</b> ${share.filter(w => w === i).length}`).join(", ")}. Tap a name to swap.</p>` : ""}
-      ${wants.length ? `<section class="block"><h2>Also shopping for</h2>${wants.map(([id, v]) => `<div class="row line"><a href="#recipe/${esc(id)}">${esc(recipe(id).name)}</a><span class="row gap">${stepper(v.serves, "wantserves", `data-id="${esc(id)}"`)}</span></div>`).join("")}</section>` : ""}
+      ${wants.length ? `<section class="block"><h2>Also shopping for</h2>${wants.map(([id, v]) => `<div class="row line"><a href="#recipe/${esc(id)}">${esc(recipe(id).name)}</a><span class="row gap">${stepper(servesOf(`want/${weekStart()}/${id}`), "wantserves", `data-id="${esc(id)}"`)}</span></div>`).join("")}</section>` : ""}
       ${got.length ? `<section class="block"><h2>How the dinners balance</h2><div class="bars">${[["Fruit and veg", avg("veg"), 2.5, "portions"], ["Protein", avg("protein"), 28, "g"], ["Fibre", avg("fibre"), 10, "g"]].map(([t, v, goal, u]) => `<div><span>${t}</span><div class="bar"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div><b>${Math.round(v * 10) / 10}${u === "g" ? "g" : ""}</b></div>`).join("")}</div>
         <p class="small">Average per person, per dinner. A full bar means a good share of the day's needs. Fish dinners: ${got.filter(r => r.protein === "fish").length}. All estimates.</p></section>` : ""}`;
   },
@@ -266,12 +268,12 @@ async function awake(on) {
   try { if (on && !lock && !document.hidden) { lock = await navigator.wakeLock.request("screen"); lock.addEventListener("release", () => lock = null); } else if (!on && lock) { await lock.release(); } } catch {}
 }
 const showSheet = html => { sheet.innerHTML = html + '<button class="quiet close" data-do="close">Close</button>'; if (!sheet.open) sheet.showModal(); };
-const planned = (id, d) => ({ r: id, serves: get("plan/" + d)?.serves || people(), lock: true });
+const planned = (id, d) => ({ r: id, serves: servesOf("plan/" + d), lock: true });
 
 function daySheet(d) {
   const p = get("plan/" + d), r = recipe(p?.r);
   showSheet(`<h2>${dayName(d)} ${shortDate(d)}</h2>${events(d).map(e => `<p>${e.emoji} ${esc(e.name)}</p>`).join("")}${shift(d) ? `<p>${esc(shift(d).text)}${shift(d).kind === "late" ? ". Quickest recipes first." : ""}</p>` : ""}
-    ${r ? `<a class="card" href="#recipe/${esc(r.id)}" data-do="close">${plate(r)}<span><b>${esc(r.name)}</b><small>Open the recipe</small></span></a><div class="row line"><span>Cooking for</span>${stepper(p.serves || people(), "dayserves", `data-d="${d}"`)}</div>` : ""}
+    ${r ? `<a class="card" href="#recipe/${esc(r.id)}" data-do="close">${plate(r)}<span><b>${esc(r.name)}</b><small>Open the recipe</small></span></a><div class="row line"><span>Cooking for</span>${stepper(servesOf("plan/" + d), "dayserves", `data-d="${d}"`)}</div>` : ""}
     <div class="pair"><button class="big plain" data-do="out" data-d="${d}">Not cooking</button>${p ? `<button class="big plain" data-do="clear" data-d="${d}">Clear it</button>` : ""}</div>
     <h3>${r ? "Swap for" : "Choose"}</h3><div class="cards">${[...recipes()].sort((a, b) => isDinner(b) - isDinner(a) || (shift(d)?.kind === "late" ? a.minutes - b.minutes : 0) || a.name.localeCompare(b.name)).filter(x => x !== r).map(x => `<button class="card" data-do="choose" data-d="${d}" data-id="${esc(x.id)}">${plate(x)}<span><b>${esc(x.name)}</b><small>${x.minutes} min</small>${warn(x)}</span></button>`).join("") || '<p class="none">No other recipes yet.</p>'}</div>`);
 }
@@ -288,9 +290,9 @@ const actions = {
   hide: b => { change({ ["hide/" + b.dataset.id]: true }, "Removed. You can put it back in Settings."); location.hash = "recipes"; },
   unhide: b => set({ ["hide/" + b.dataset.id]: null }),
   want: b => { const id = b.dataset.id, k = `want/${weekStart()}/${id}`; const on = !get(k); change({ [k]: on ? { serves: ui.serves[id] || people() } : null }, on ? `Added to ${ui.week ? "next" : "this"} week's shopping` : "Taken off the shopping list"); },
-  wantserves: b => { const k = `want/${weekStart()}/${b.dataset.id}`, n = get(k).serves + +b.dataset.by; n < 1 ? change({ [k]: null }, "Taken off the shopping list") : set({ [k]: { serves: Math.min(12, n) } }); },
+  wantserves: b => { const k = `want/${weekStart()}/${b.dataset.id}`, n = servesOf(k) + +b.dataset.by; n < 1 ? change({ [k]: null }, "Taken off the shopping list") : set({ [k]: { serves: Math.min(12, n) } }); },
   day: b => daySheet(b.dataset.d),
-  dayserves: b => { const k = "plan/" + b.dataset.d, p = get(k); set({ [k]: { ...p, serves: Math.max(1, Math.min(12, (p.serves || people()) + +b.dataset.by)) } }); daySheet(b.dataset.d); },
+  dayserves: b => { const k = "plan/" + b.dataset.d, p = get(k); set({ [k]: { ...p, serves: Math.max(1, Math.min(12, servesOf(k) + +b.dataset.by)) } }); daySheet(b.dataset.d); },
   cook: b => { const d = b.dataset.d, was = cookDays(monday(d)).get(d); change({ ["cook/" + d]: 1 - was }, `${crew()[1 - was]} cooks on ${dayName(d)}`); },
   reroll: b => {
     const d = b.dataset.d, w = watchWeek(monday(d)), now = w.get(d), saved = get("view/" + d), skip = [...(saved?.skip || []), now?.key].filter(Boolean).slice(-30);
@@ -313,7 +315,7 @@ const actions = {
     const recent = new Set(weekDays(addDays(start, -7)).map(d => get("plan/" + d)?.r).filter(Boolean));
     for (const s of slots) if (s.open) { const taken = new Set(slots.map(x => x.fixed?.id)), r = suits(events(s.date), pool.filter(x => !taken.has(x.id)), isFav, shift(s.date)?.kind === "late"); if (r) { s.fixed = r; s.open = false; } }
     const week = deal(slots, pool, { favs: new Set(pool.filter(isFav).map(r => r.id)), recent, weekend: days.map((_, i) => i > 4), shifts: days.map(d => shift(d)?.kind) });
-    change(Object.fromEntries(slots.flatMap((s, i) => s.write ? [["plan/" + s.date, week[i] ? { r: week[i].id, serves: get("plan/" + s.date)?.serves || people() } : null]] : [])), "Dinners picked");
+    change(Object.fromEntries(slots.flatMap((s, i) => s.write ? [["plan/" + s.date, week[i] ? { r: week[i].id, serves: servesOf("plan/" + s.date) } : null]] : [])), "Dinners picked");
   },
   tick: b => {
     const start = weekStart(), { k, w } = b.dataset, key = `tick/${start}/${k}`;
