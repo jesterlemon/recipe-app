@@ -108,6 +108,14 @@ const cupboardOf = start => { const meals = mealsIn(start), always = new Set(bui
   return build(meals.filter(m => !m.date || m.date >= today() || !tripsOf(start))).filter(l => always.has(l.key) && !need.has(l.key)).map(l => ({ ...l, upto: l.sums, before: null })); };
 const names = ds => ds.map(d => dayName(d).slice(0, 3)).join(", ");
 const shopWhen = d => shift(d)?.kind === "off" ? (fromIso(d).getDay() ? "Good day to shop" : "Shop by mid-afternoon") : "Good night to shop";
+// Ratings: one each, stored as rate/<recipe>/<name>. Tapping your own score again clears it.
+const me = () => store.name || "Me";
+const ratings = id => all(`rate/${id}/`);
+const stars = id => { const all_ = ratings(id); return all_.length ? ` · ★ ${Math.round(all_.reduce((a, [, v]) => a + v, 0) / all_.length * 10) / 10}` : ""; };
+function rateBlock(id) {
+  const mine = get(`rate/${id}/${me()}`) || 0, others = ratings(id).filter(([who]) => who !== me());
+  return `<section class="block"><h2>Your rating</h2><div class="stars" role="group" aria-label="Your rating">${[1, 2, 3, 4, 5].map(n => `<button data-do="rate" data-id="${esc(id)}" data-n="${n}" aria-pressed="${n <= mine}" aria-label="${n} out of 5">${n <= mine ? "★" : "☆"}</button>`).join("")}</div>${others.map(([who, v]) => `<p>${esc(who)}: <span aria-label="${v} out of 5">${"★".repeat(v)}${"☆".repeat(5 - v)}</span></p>`).join("")}</section>`;
+}
 const stepper = (n, act, data = "") => `<span class="stepper"><button data-do="${act}" data-by="-1" ${data} aria-label="Fewer">−</button><b>${n}</b><button data-do="${act}" data-by="1" ${data} aria-label="More">+</button></span>`;
 const weekSwitch = () => `<div class="switch" role="group" aria-label="Which week">${[["This week", 0], ["Next week", 1]].map(([t, n]) => `<button data-do="week" data-n="${n}" aria-pressed="${ui.week === n}">${t}<small>${shortDate(weekStart(n))} to ${shortDate(addDays(weekStart(n), 6))}</small></button>`).join("")}</div>`;
 const empty = (emoji, title, text, button = "") => `<div class="empty"><span aria-hidden="true">${emoji}</span><h2>${title}</h2><p>${text}</p>${button}</div>`;
@@ -136,7 +144,7 @@ const screens = {
       (ui.kind === "all" || (ui.kind === "fav" ? isFav(r) : ui.kind === "dinner" ? isDinner(r) : ui.kind === "quick" ? r.minutes <= 20 : !isDinner(r))));
     return `<input class="find" type="search" id="find" placeholder="Search by name or ingredient" aria-label="Search recipes" value="${esc(ui.find)}">
       <div class="chips" role="group" aria-label="Show">${[["all", "All"], ["dinner", "Dinners"], ["other", "Snacks and bits"], ["quick", "20 min or less"], ["fav", "Favourites"]].map(([k, t]) => `<button data-do="kind" data-k="${k}" aria-pressed="${ui.kind === k}">${t}</button>`).join("")}</div>
-      <div class="cards">${shown.map(r => `<a class="card" href="#recipe/${esc(r.id)}">${plate(r)}<span><b>${esc(r.name)}</b><small>${r.minutes} min · ${r.nutrition.kcal} kcal each${isFav(r) ? " · ♥" : ""}</small>${warn(r)}</span></a>`).join("") || '<p class="none">Nothing matches that.</p>'}</div>`;
+      <div class="cards">${shown.map(r => `<a class="card" href="#recipe/${esc(r.id)}">${plate(r)}<span><b>${esc(r.name)}</b><small>${r.minutes} min · ${r.nutrition.kcal} kcal each${stars(r.id)}${isFav(r) ? " · ♥" : ""}</small>${warn(r)}</span></a>`).join("") || '<p class="none">Nothing matches that.</p>'}</div>`;
   },
 
   recipe(id) {
@@ -149,6 +157,7 @@ const screens = {
         <button class="fav" data-do="fav" data-id="${esc(id)}" aria-pressed="${isFav(r)}" aria-label="Favourite">${icon("heart")}</button></section>
       ${bad(r).map(a => `<p class="note bad">${esc(a.text)}</p>`).join("")}
       ${r.amountsNote ? `<p class="note">${esc(r.amountsNote)}</p>` : ""}
+      ${rateBlock(id)}
       <section class="block"><div class="row"><h2>Ingredients</h2><span class="row gap">Serves ${stepper(serves, "serves", `data-id="${esc(id)}"`)}</span></div>
         <ul class="ings">${r.ingredients.map(i => `<li><b>${i.size && i.amount != null ? `${amountText(i.amount * k, "")} × ${esc(i.size)} ${esc(i.unit)}` : esc(amountText(i.amount == null ? null : i.amount * k, i.unit))}</b><span>${esc(i.item)}${i.note ? `<small>, ${esc(i.note)}</small>` : ""}</span></li>`).join("")}</ul></section>
       <section class="block"><h2>Method</h2><ol class="steps">${r.steps.map((s, i) => `<li><button data-do="step" data-id="${esc(id)}" data-n="${i}" aria-pressed="${done.has(i)}"><i>${done.has(i) ? icon("tick") : i + 1}</i><span>${esc(s)}</span></button></li>`).join("")}</ol>
@@ -286,6 +295,7 @@ const actions = {
   week: b => { ui.week = +b.dataset.n; draw(); }, kind: b => { ui.kind = b.dataset.k; draw(); },
   serves: b => { const id = b.dataset.id; ui.serves[id] = Math.max(1, Math.min(12, (ui.serves[id] || people()) + +b.dataset.by)); draw(); },
   step: b => { const s = ui.cooked[b.dataset.id], n = +b.dataset.n; s.has(n) ? s.delete(n) : s.add(n); draw(); },
+  rate: b => { const k = `rate/${b.dataset.id}/${me()}`, n = +b.dataset.n; set({ [k]: get(k) === n ? null : n }); },
   fav: b => { const k = "fav/" + b.dataset.id; set({ [k]: get(k) ? null : true }); },
   hide: b => { change({ ["hide/" + b.dataset.id]: true }, "Removed. You can put it back in Settings."); location.hash = "recipes"; },
   unhide: b => set({ ["hide/" + b.dataset.id]: null }),
