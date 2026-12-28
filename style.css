@@ -61,7 +61,7 @@ dialog { border: 0; margin: auto auto 0; width: 100%; max-width: 640px; max-heig
 #qr svg { width: 100%; max-width: 280px; height: auto; display: block; margin: 12px auto; stroke: none; fill: #000; background: #fff; border-radius: 12px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 .what .shift { margin-top: 4px; font-weight: 600; } .what .shift.late { color: var(--red); }
-.ticket .shift { display: block; } .ticket form button { flex: none; width: auto; white-space: nowrap; }
+.ticket .shift { display: block; } form.add button { flex: none; width: auto; white-space: nowrap; }
 .ticket .side { flex: none; min-height: 44px; min-width: 60px; padding: 0 12px; border-radius: 12px; background: var(--blue); color: #fff; font-weight: 600; } .ticket .side.plain { background: none; color: var(--ink); border: 2px solid var(--line); }
 .trip { margin: 28px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--yellow); color: #17203d; } .trip p { margin: 4px 0 0; font-size: .93rem; } .ticket .shift { font-weight: 600; } .ticket details { margin-top: 20px; } .ticket summary { min-height: 44px; }
 .fold { margin-top: 16px; width: 100%; }
