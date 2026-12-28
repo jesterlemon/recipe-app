@@ -35,6 +35,48 @@ export async function searchShows(key, text, get = fetch) {
   return got.filter(x => x.show?.ids?.slug).map(x => ({ id: x.show.ids.slug, title: x.show.title, year: x.show.year }));
 }
 
+// What tonight's suggestion can be: shows on the go (with the next episode to watch), then the films and shows on the watchlist.
+const aired = (x, today) => { const t = x?.released || x?.first_aired; return !!t && iso(new Date(t)) <= today; };
+export async function fetchPicks(ask, me, today, added = []) {
+  const since = Date.parse(addDays(today, -90)), going = new Map();
+  const note = h => {
+    const s = h.show, e = h.episode; if (!s?.ids?.trakt || !(e?.season > 0)) return;
+    const at = Date.parse(h.watched_at) || 0, was = going.get(s.ids.trakt);
+    if (!was || at > was.at || (at === was.at && (e.season - was.s || e.number - was.e) > 0)) going.set(s.ids.trakt, { id: String(s.ids.slug || s.ids.trakt), trakt: s.ids.trakt, title: s.title, at, s: e.season, e: e.number });
+  };
+  for (let page = 1, last = ""; page <= 8; page++) {
+    const got = await ask(`${me}/history/shows?page=${page}&limit=250`) || [], mark = String(got[0]?.id ?? "");
+    if (!got.length || mark === last) break; last = mark;
+    got.filter(h => Date.parse(h.watched_at) >= since).forEach(note);
+    if (Date.parse(got.at(-1).watched_at) < since) break;
+  }
+  // shows added by hand count as on the go, however long ago the last one was
+  await each(added.filter(a => ![...going.values()].some(g => g.id === a.id)), async a => {
+    const s = await ask(`/shows/${a.id}?extended=full`); if (!s?.ids?.trakt) return;
+    const h = await ask(`${me}/history/shows/${s.ids.trakt}?page=1&limit=20`) || [];
+    h.forEach(x => note({ ...x, show: s }));
+    if (!going.has(s.ids.trakt)) going.set(s.ids.trakt, { id: a.id, trakt: s.ids.trakt, title: s.title, at: 0, s: 1, e: 0 });
+  });
+  const picks = [];
+  await each([...going.values()].sort((a, b) => b.at - a.at).slice(0, 40), async g => {
+    const seasons = (await ask(`/shows/${g.id}/seasons?extended=full`) || []).filter(x => x.number > 0 && x.aired_episodes > 0).sort((a, b) => a.number - b.number);
+    const now = seasons.find(x => x.number === g.s), next = now && g.e < now.aired_episodes ? { s: g.s, e: g.e + 1 } : seasons.find(x => x.number > g.s) && { s: seasons.find(x => x.number > g.s).number, e: 1 };
+    if (next) picks.push({ key: "s:" + g.id, kind: "going", id: g.id, title: g.title, ep: `S${next.s} E${next.e}` });
+  });
+  picks.sort((a, b) => a.key.localeCompare(b.key));
+  const have = new Set(picks.map(p => p.key));
+  for (const [type, one, kind] of [["movies", "movie", "film"], ["shows", "show", "new"]]) for (let page = 1, seen = 0; page <= 12; page++) {
+    const got = await ask(`${me}/watchlist/${type}?extended=full&page=${page}&limit=250`) || [], n = have.size;
+    for (const row of got) {
+      const x = row[one], id = x?.ids?.slug && String(x.ids.slug), key = (one === "movie" ? "m:" : "s:") + id;
+      if (!id || have.has(key)) continue; have.add(key); seen++;
+      if (aired(x, today) && !(one === "show" && [...going.values()].some(g => g.id === id))) picks.push({ key, kind, id, title: x.title, year: x.year, mins: x.runtime || 0, genres: (x.genres || []).filter(g => ["holiday", "horror", "romance"].includes(g)) });
+    }
+    if (!got.length || have.size === n) break;
+  }
+  return picks;
+}
+
 // Trakt's list of watched shows has gaps, so it's topped up from the bare list of IDs and, when `deep`, the whole viewing history.
 // known: what earlier visits learned, trakt id -> [slug, title, is it over]. added: shows they put in by hand.
 export async function fetchTelly({ user, key, known = {}, added = [], deep = true }, today, get = fetch, wait = sleep) {
@@ -68,5 +110,6 @@ export async function fetchTelly({ user, key, known = {}, added = [], deep = tru
     const season = await ask(`/shows/${s.id}/seasons/${next.season}?extended=full`) || [];
     eps.push(...airing(s, season.length ? season : [next], addDays(today, -7), to));
   });
-  return { eps, shows: [...shows.values()], known, seen: Object.keys(known).length, walked };
+  let picks; try { picks = await fetchPicks(ask, me, today, added); } catch {}
+  return { eps, picks, shows: [...shows.values()], known, seen: Object.keys(known).length, walked };
 }

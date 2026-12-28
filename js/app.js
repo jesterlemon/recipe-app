@@ -6,6 +6,7 @@ import { eventsOn, comingUp, suits } from "./days.js";
 import { pickTrips, split, got } from "./trips.js";
 import { build, isTicked, parts, AISLES } from "./shopping.js";
 import { fetchTelly, searchShows, onDay } from "./telly.js";
+import { week as viewing, pickFor, themes, cooks, freeNight } from "./viewing.js";
 import { VERSION } from "./config.js";
 
 const $ = s => document.querySelector(s), view = $("#view"), sheet = $("#sheet");
@@ -42,16 +43,26 @@ const tvAdded = () => all("tvadd/").map(([id, v]) => ({ id, title: v.title }));
 const tvOn = d => tvKey() && tv.id === tvId() ? onDay(tv.eps || [], d, id => !!get("tvhide/" + id)) : [];
 async function telly(force) {
   if (!tvUser() || !tvKey() || tvBusy || navigator.onLine === false) return;
-  const id = tvId(), mine = tv.id === id, added = tvAdded(), fresh = mine && !tv.fault && added.some(a => !tv.shows?.some(s => s.id === a.id)), deep = !mine || !tv.walkedAt || Date.now() - tv.walkedAt > 7 * 864e5, age = Date.now() - (mine && tv.tried || 0);
+  const id = tvId(), mine = tv.id === id, added = tvAdded(), fresh = mine && !tv.fault && !tv.picks || mine && !tv.fault && added.some(a => !tv.shows?.some(s => s.id === a.id)), deep = !mine || !tv.walkedAt || Date.now() - tv.walkedAt > 7 * 864e5, age = Date.now() - (mine && tv.tried || 0);
   if (!force && !fresh && mine && age < (tv.fault ? 10 * 6e4 : tv.day === today() ? 6 * 36e5 : 0)) return;
   tvBusy = true;
-  try { const { walked, ...got } = await fetchTelly({ user: tvUser(), key: tvKey(), known: mine && tv.known || {}, added, deep }, today()); tv = { id, day: today(), tried: Date.now(), walkedAt: walked ? Date.now() : mine && tv.walkedAt || 0, ...got }; }
+  try { const { walked, ...got } = await fetchTelly({ user: tvUser(), key: tvKey(), known: mine && tv.known || {}, added, deep }, today()); tv = { id, day: today(), tried: Date.now(), ...got, picks: got.picks || mine && tv.picks || [], walkedAt: walked ? Date.now() : mine && tv.walkedAt || 0 }; }
   catch (e) { tv = { ...(mine ? tv : { id }), tried: Date.now(), fault: e.code || "trouble" }; }
   tvBusy = false;
   try { localStorage.setItem(TV, JSON.stringify(tv)); } catch {}
   draw(); if (tvId() !== id) telly();
 }
-const tvState = () => !tvKey() ? "" : tv.id !== tvId() || (tvBusy && !tv.shows) ? "Asking Trakt…" : tv.fault ? { blocked: "Trakt didn't answer. Check that the app on Trakt lists this address under JavaScript origins.", badkey: "Trakt doesn't accept that ID. Check that all of it was copied.", private: "Trakt says that profile is private, or the ID is wrong.", missing: "Trakt can't find that profile.", busy: "Trakt is busy. It'll try again in a bit." }[tv.fault] || "Trakt isn't answering properly. It'll try again in a bit." : `Connected. ${tv.seen} watched on Trakt, ${tv.shows.length} still running or added by you.`;
+const tvState = () => !tvKey() ? "" : tv.id !== tvId() || (tvBusy && !tv.shows) ? "Asking Trakt…" : tv.fault ? { blocked: "Trakt didn't answer. Check that the app on Trakt lists this address under JavaScript origins.", badkey: "Trakt doesn't accept that ID. Check that all of it was copied.", private: "Trakt says that profile is private, or the ID is wrong.", missing: "Trakt can't find that profile.", busy: "Trakt is busy. It'll try again in a bit." }[tv.fault] || "Trakt isn't answering properly. It'll try again in a bit." : `Connected. ${tv.seen} watched on Trakt, ${tv.shows.length} still running or added by you.${tv.picks?.length ? ` Suggestions come from ${tv.picks.filter(p => p.kind === "going").length} on the go and ${tv.picks.filter(p => p.kind !== "going").length} on your watchlist.` : ""}`;
+const pool = () => tvKey() && tv.id === tvId() ? (tv.picks || []).filter(p => !get("tvhide/" + p.id) || p.kind === "film") : [];
+const night = d => { const k = shift(d)?.kind; return { late: k === "late", free: freeNight(d, k, events(d).some(e => e.bank)), themes: [...themes(d), ...(events(d).some(e => e.emoji === "💛") ? ["romance"] : [])] }; };
+const watchWeek = start => viewing(weekDays(start).map(d => ({ d, night: night(d), saved: get("view/" + d) })), pool());
+
+/* ---------- whose turn to cook ---------- */
+const crew = () => book().household?.cooks;   // [the one without shifts, the one with]
+const cookDays = start => cooks([...weekDays(addDays(start, -14)), ...weekDays(addDays(start, -7)), ...weekDays(start)].map(d => {
+  const not = crew().findIndex(n => events(d).some(e => e.treat && e.name.startsWith(n + "'")));   // nobody cooks on their own birthday
+  return { d, shift: shift(d)?.kind, out: !!get("plan/" + d)?.out, saved: get("cook/" + d) ?? undefined, not: not < 0 ? undefined : not };
+}));
 
 /* ---------- small pieces ---------- */
 const ICON = {
@@ -70,6 +81,12 @@ const colour = r => COLOURS[[...r.id].reduce((s, c) => (s * 31 + c.charCodeAt(0)
 const plate = (r, cls = "") => `<span class="plate ${colour(r)} ${cls}" aria-hidden="true"><i>${esc(r.emoji || "🍽️")}</i></span>`;
 const warn = r => bad(r).map(a => `<span class="tag warn">${esc(a.label)}</span>`).join("");
 const shiftLine = (d, r, past) => { const s = shift(d); return s ? `<small class="shift ${s.kind}">${esc(s.text)}${!past && s.kind === "late" && r?.minutes > QUICK ? " · long recipe for a late one" : ""}</small>` : ""; };
+const length = m => m ? (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m} min`) : "";
+function nightRow(d, r, past, turn, w) {
+  const cook = r && turn != null ? past ? `<span class="chip">🧑‍🍳 ${esc(crew()[turn])}</span>` : `<button class="chip" data-do="cook" data-d="${d}" aria-label="${esc(crew()[turn])} cooks on ${dayName(d)}. Swap">🧑‍🍳 ${esc(crew()[turn])}</button>` : "";
+  const see = w && !past ? `<span class="see">🍿 <b>${esc(w.title)}</b> <small>${esc([w.kind === "going" ? w.ep : w.kind === "film" ? "film" : "new show", w.kind === "film" ? length(w.mins) : ""].filter(Boolean).join(", "))}</small></span><button class="dice" data-do="reroll" data-d="${d}" aria-label="Suggest something else for ${dayName(d)}">🎲</button>` : "";
+  return cook || see ? `<div class="night">${cook}${see}</div>` : "";
+}
 // shopping trips for a week's dinners: from the weekend before, up to the last of them
 const shopFrom = () => { const n = new Date(), late = n.getHours() >= (n.getDay() ? 20 : 14); return late ? addDays(today(), 1) : today(); };
 function tripsOf(start) {
@@ -141,6 +158,7 @@ const screens = {
     const start = weekStart(), days = weekDays(start), now = today(), pool = recipes().filter(isDinner), trips = [...(tripsOf(start) || []), ...(tripsOf(addDays(start, 7)) || [])];
     const got = days.map(d => recipe(get("plan/" + d)?.r)).filter(Boolean), avg = f => got.reduce((s, r) => s + r.nutrition[f], 0) / got.length;
     const wants = all(`want/${start}/`).filter(([id]) => recipe(id));
+    const watch = tvKey() ? watchWeek(start) : new Map(), turns = crew() ? cookDays(start) : new Map(), share = days.filter(d => recipe(get("plan/" + d)?.r)).map(d => turns.get(d));
     const soon = comingUp(now, dates()), treats = days.some(d => d >= now && events(d).some(e => e.treat)) && !recipes().some(r => isDinner(r) && isFav(r));
     return `${weekSwitch()}
       ${soon ? `<p class="note">${soon.emoji} <b>${esc(soon.name)}</b> is ${soon.days === 1 ? "tomorrow" : `in ${soon.days} days`}, on ${dayName(soon.date)} ${shortDate(soon.date)}.</p>` : ""}
@@ -153,8 +171,9 @@ const screens = {
           <span class="when"><b>${dayName(d).slice(0, 3)}</b><small>${fromIso(d).getDate()}</small></span>
           ${r ? plate(r) : `<span class="plate none" aria-hidden="true"><i>${p?.out ? "🥡" : ""}</i></span>`}
           <span class="what">${events(d).map(e => `<small class="event">${e.emoji} ${esc(e.name)}</small>`).join("")}<b>${r ? esc(r.name) : p?.out ? "Not cooking" : "Nothing yet"}</b><small>${r ? `${r.minutes} min · for ${p.serves || people()}` : p?.out ? "Eating out, takeaway or leftovers" : past ? "" : "Tap to choose"}</small>${shiftLine(d, r, past)}${trips.includes(d) ? `<small class="shift shopday">🛒 ${shopWhen(d)}</small>` : ""}${tvOn(d).map(t => `<small class="shift telly">📺 ${esc(t.title)} ${t.ep}${t.time ? `, ${t.time}` : ""}</small>`).join("")}${r ? warn(r) : ""}</span></button>
-          ${p && !past ? `<button class="lock" data-do="lock" data-d="${d}" aria-pressed="${!!p.lock}" aria-label="${p.lock ? "Unlock" : "Lock"} ${dayName(d)}">${icon(p.lock ? "lock" : "open")}</button>` : ""}</li>`;
+          ${p && !past ? `<button class="lock" data-do="lock" data-d="${d}" aria-pressed="${!!p.lock}" aria-label="${p.lock ? "Unlock" : "Lock"} ${dayName(d)}">${icon(p.lock ? "lock" : "open")}</button>` : ""}${nightRow(d, r, past, turns.get(d), watch.get(d))}</li>`;
       }).join("")}</ol>
+      ${crew() && share.length ? `<p class="note">🧑‍🍳 Cooking this week: ${crew().map((n, i) => `<b>${esc(n)}</b> ${share.filter(w => w === i).length}`).join(", ")}. Tap a name to swap.</p>` : ""}
       ${wants.length ? `<section class="block"><h2>Also shopping for</h2>${wants.map(([id, v]) => `<div class="row line"><a href="#recipe/${esc(id)}">${esc(recipe(id).name)}</a><span class="row gap">${stepper(v.serves, "wantserves", `data-id="${esc(id)}"`)}</span></div>`).join("")}</section>` : ""}
       ${got.length ? `<section class="block"><h2>How the dinners balance</h2><div class="bars">${[["Fruit and veg", avg("veg"), 2.5, "portions"], ["Protein", avg("protein"), 28, "g"], ["Fibre", avg("fibre"), 10, "g"]].map(([t, v, goal, u]) => `<div><span>${t}</span><div class="bar"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div><b>${Math.round(v * 10) / 10}${u === "g" ? "g" : ""}</b></div>`).join("")}</div>
         <p class="small">Average per person, per dinner. A full bar means a good share of the day's needs. Fish dinners: ${got.filter(r => r.protein === "fish").length}. All estimates.</p></section>` : ""}`;
@@ -266,6 +285,15 @@ const actions = {
   wantserves: b => { const k = `want/${weekStart()}/${b.dataset.id}`, n = get(k).serves + +b.dataset.by; n < 1 ? change({ [k]: null }, "Taken off the shopping list") : set({ [k]: { serves: Math.min(12, n) } }); },
   day: b => daySheet(b.dataset.d),
   dayserves: b => { const k = "plan/" + b.dataset.d, p = get(k); set({ [k]: { ...p, serves: Math.max(1, Math.min(12, (p.serves || people()) + +b.dataset.by)) } }); daySheet(b.dataset.d); },
+  cook: b => { const d = b.dataset.d, was = cookDays(monday(d)).get(d); change({ ["cook/" + d]: 1 - was }, `${crew()[1 - was]} cooks on ${dayName(d)}`); },
+  reroll: b => {
+    const d = b.dataset.d, w = watchWeek(monday(d)), now = w.get(d), saved = get("view/" + d), skip = [...(saved?.skip || []), now?.key].filter(Boolean).slice(-30);
+    const others = [...w].filter(([x]) => x !== d).map(([, p]) => p?.key), can = pool().filter(p => p.key !== now?.key);
+    let p = pickFor(d, night(d), can.filter(x => !skip.includes(x.key)), new Set(others), Math.random), seen = skip;
+    if (!p) { p = pickFor(d, night(d), can, new Set(others), Math.random); seen = [now?.key]; }   // been through the lot, so start again
+    if (!p) return toast("There's nothing else to suggest yet");
+    set({ ["view/" + d]: { key: p.key, kind: p.kind, id: p.id, title: p.title, ...(p.ep ? { ep: p.ep } : {}), ...(p.mins ? { mins: p.mins } : {}), skip: seen } });
+  },
   lock: b => { const k = "plan/" + b.dataset.d, p = get(k); set({ [k]: { ...p, lock: !p.lock } }); },
   choose: b => { sheet.close(); change({ ["plan/" + b.dataset.d]: planned(b.dataset.id, b.dataset.d) }, `${dayName(b.dataset.d)} sorted, and locked`); },
   out: b => { sheet.close(); change({ ["plan/" + b.dataset.d]: { out: true, lock: true } }, `Not cooking on ${dayName(b.dataset.d)}`); },
