@@ -77,3 +77,9 @@ test("special days", () => {
   for (let n = 0; n < 20; n++) { assert.ok(fav(suits([{ treat: true }], pool, fav, false))); assert.equal(suits([{ treat: true }], pool, fav, true).id, "a"); assert.equal(suits(eventsOn("2027-02-14"), pool, fav, false).id, "Steak"); }
   assert.equal(suits([], pool, fav, false), null); assert.equal(suits([{ treat: true }], pool, () => false, false), null);
 });
+test("deal: one open day still varies, and never hands back the same dinner", () => {
+  const pool = Array.from({ length: 12 }, (_, i) => ({ id: "q" + i, name: "q" + i, minutes: 20, protein: "poultry", contains: [], ingredients: [], nutrition: { kcal: 500, protein: 30, veg: i / 3, fibre: i, satfat: 4, salt: 1 } }));
+  let was = "q11"; const seen = new Set();
+  for (let n = 0; n < 60; n++) { const [w] = deal([{ date: "2026-12-28", open: true, fixed: null, was }], pool, { shifts: ["late"] }); assert.notEqual(w.id, was); seen.add(was = w.id); }
+  assert.ok(seen.size >= 5);
+});

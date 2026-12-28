@@ -31,11 +31,11 @@ export function score(week, { favs = new Set(), recent = new Set(), weekend = []
   return s;
 }
 
-// slots: [{date, fixed: recipe|null, open: bool}] ; returns recipe|null for each slot
+// slots: [{date, fixed: recipe|null, open: bool, was: id of the dinner being shuffled away}] ; returns recipe|null for each slot
 export function deal(slots, pool, opts = {}, rnd = Math.random, tries = 600) {
   const open = slots.filter(s => s.open).length;
   if (!open || !pool.length) return slots.map(s => s.fixed || null);
-  const cap = pool.length >= open ? 1 : 2, results = [];
+  const cap = pool.length >= open ? 1 : 2, results = new Map();
   for (let n = 0; n < tries; n++) {
     const used = {}, week = slots.map(s => s.fixed || null);
     week.forEach(r => r && (used[r.id] = (used[r.id] || 0) + 1));
@@ -49,12 +49,15 @@ export function deal(slots, pool, opts = {}, rnd = Math.random, tries = 600) {
       // a late shift gets a quick tea whenever there's one left to give
       const quick = opts.shifts?.[i] === "late" ? can.filter(r => r.minutes <= 30) : [];
       if (quick.length) can = quick;
+      // shuffling should change the dinner, if there's anything to change it to
+      const other = can.filter(r => r.id !== slots[i].was);
+      if (other.length) can = other;
       const r = can[Math.floor(rnd() * can.length)];
       week[i] = r; used[r.id] = (used[r.id] || 0) + 1;
     }
-    results.push([score(week, opts), week]);
+    results.set(week.map(r => r?.id).join(), [score(week, opts), week]);
   }
-  results.sort((a, b) => b[0] - a[0]);
-  // any of the best few will do, which keeps it from serving the same "perfect" week forever
-  return results[Math.floor(rnd() * Math.max(1, Math.round(tries * .04)))][1];
+  // any of the best few different weeks will do. With one day open there are only a handful, so take from the better half
+  const best = [...results.values()].sort((a, b) => b[0] - a[0]);
+  return best[Math.floor(rnd() * Math.min(Math.ceil(best.length / 2), Math.ceil(tries * .04)))][1];
 }

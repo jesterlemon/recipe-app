@@ -245,7 +245,7 @@ const actions = {
     showSheet(`<h2>Which day?</h2><div class="days">${days.map(d => { const p = get("plan/" + d); return `<button data-do="choose" data-id="${esc(id)}" data-d="${d}"><b>${dayName(d)}</b><small>${shortDate(d)}</small><span>${p?.r ? esc(recipe(p.r)?.name || "") : p?.out ? "Not cooking" : "Free"}</span></button>`; }).join("")}</div>`); },
   deal() {
     const start = weekStart(), days = weekDays(start), pool = recipes().filter(isDinner);
-    const slots = days.map(d => { const p = get("plan/" + d), open = d >= today() && !p?.lock; return { date: d, open, write: open, fixed: open ? null : recipe(p?.r) || null }; });
+    const slots = days.map(d => { const p = get("plan/" + d), open = d >= today() && !p?.lock; return { date: d, open, write: open, was: p?.r, fixed: open ? null : recipe(p?.r) || null }; });
     if (!slots.some(s => s.open)) return toast("Every day left is locked. Unlock one first.");
     const recent = new Set(weekDays(addDays(start, -7)).map(d => get("plan/" + d)?.r).filter(Boolean));
     for (const s of slots) if (s.open) { const taken = new Set(slots.map(x => x.fixed?.id)), r = suits(events(s.date), pool.filter(x => !taken.has(x.id)), isFav, shift(s.date)?.kind === "late"); if (r) { s.fixed = r; s.open = false; } }
