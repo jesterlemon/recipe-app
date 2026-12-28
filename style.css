@@ -66,3 +66,5 @@ dialog { border: 0; margin: auto auto 0; width: 100%; max-width: 640px; max-heig
 .trip { margin: 28px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--yellow); color: #17203d; } .trip p { margin: 4px 0 0; font-size: .93rem; } .ticket .shift { font-weight: 600; } .ticket details { margin-top: 20px; } .ticket summary { min-height: 44px; }
 .fold { margin-top: 16px; width: 100%; }
 .what .event { margin: 0 0 3px; font-weight: 700; color: var(--ink, inherit); }
+
+.what .telly { color: var(--soft); }

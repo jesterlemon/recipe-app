@@ -92,3 +92,17 @@ test("out of a cupboard thing: bought once, on the first day that needs it", () 
   assert.deepEqual(at(["butter", "cumin", "salt"]), { milk: [we, 5, 5], butter: [we, 50, 50], cumin: [sa, 2, 2], salt: ["sooner", 2, 2] });
   assert.deepEqual(at(["butter"], []).butter, ["sooner", 50, 50]);
 });
+test("telly: right shows, UK days, lines and faults", async () => {
+  const { fetchTelly, onDay, watching } = await import("../js/telly.js");
+  const W = (slug, status, last) => ({ last_watched_at: last, show: { title: slug.toUpperCase(), status, ids: { slug, trakt: slug } } });
+  const rows = [W("weekly", "returning series", "2026-12-20T20:00:00Z"), W("old", "returning series", "2023-01-01T20:00:00Z"), W("done", "ended", "2026-12-01T20:00:00Z"), W("drop", "returning series", "2026-11-01T20:00:00Z"), W("quiet", "returning series", "2026-11-01T20:00:00Z")];
+  assert.deepEqual(watching(rows, Date.parse("2026-12-28")).map(s => s.id), ["weekly", "drop", "quiet"]);
+  const E = (season, number, first_aired) => ({ season, number, first_aired }), asked = [];
+  const site = { "/shows/weekly/next_episode": E(2, 4, "2026-12-28T21:00:00Z"), "/shows/weekly/seasons/2": [E(2, 3, "2026-12-01T21:00:00Z"), E(2, 4, "2026-12-28T21:00:00Z"), E(2, 5, "2027-01-04T21:00:00Z"), E(2, 6, null)], "/shows/drop/next_episode": E(1, 1, "2026-12-31T08:00:00Z"), "/shows/drop/seasons/1": [1, 2, 3].map(n => E(1, n, "2026-12-31T08:00:00Z")) };
+  const get = async u => { const p = new URL(u), k = p.pathname; asked.push(k); if (k.startsWith("/users/")) return { ok: true, status: 200, json: async () => p.searchParams.get("page") === "1" ? rows : [] }; return site[k] ? { ok: true, status: 200, json: async () => site[k] } : { ok: true, status: 204 }; };
+  const { eps, shows } = await fetchTelly({ user: "u", key: "k" }, "2026-12-28", get); assert.equal(shows.length, 3); assert.ok(!asked.some(a => /old|done/.test(a)));
+  const on = d => onDay(eps, d).map(t => [t.title, t.ep, t.time].join("|"));
+  assert.deepEqual(on("2026-12-31"), ["DROP|S1 E1–3|"]); assert.equal(on("2026-12-28")[0].slice(0, 12), "WEEKLY|S2 E4"); assert.equal(on("2027-01-04").length, 1); assert.deepEqual(onDay(eps, "2026-12-31", id => id === "drop"), []);
+  for (const [status, code] of [[401, "private"], [403, "badkey"], [429, "busy"]]) await assert.rejects(fetchTelly({ user: "u", key: "k" }, "2026-12-28", async () => ({ ok: false, status })), e => e.code === code);
+  await assert.rejects(fetchTelly({ user: "u", key: "k" }, "2026-12-28", async () => { throw new TypeError(); }), e => e.code === "blocked");
+});

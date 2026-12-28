@@ -5,6 +5,7 @@ import { shiftOn, shopDays, QUICK } from "./rota.js";
 import { eventsOn, comingUp, suits } from "./days.js";
 import { pickTrips, split, got } from "./trips.js";
 import { build, isTicked, parts, AISLES } from "./shopping.js";
+import { fetchTelly, onDay } from "./telly.js";
 import { VERSION } from "./config.js";
 
 const $ = s => document.querySelector(s), view = $("#view"), sheet = $("#sheet");
@@ -32,6 +33,24 @@ const mealsIn = start => [
 
 const dayName = d => fromIso(d).toLocaleDateString("en-GB", { weekday: "long" });
 const shortDate = d => fromIso(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+/* ---------- telly ---------- */
+const TV = "tea.telly";
+let tv = (() => { try { return JSON.parse(localStorage.getItem(TV)) || {}; } catch { return {}; } })(), tvBusy = false;
+const tvUser = () => book().household?.telly?.user, tvKey = () => get("tv/key") || "", tvId = () => `${tvUser()}/${tvKey()}`;
+const tvOn = d => tvKey() && tv.id === tvId() ? onDay(tv.eps || [], d, id => !!get("tvhide/" + id)) : [];
+async function telly(force) {
+  if (!tvUser() || !tvKey() || tvBusy || navigator.onLine === false) return;
+  const id = tvId(), mine = tv.id === id, age = Date.now() - (mine && tv.tried || 0);
+  if (!force && mine && age < (tv.fault ? 10 * 6e4 : tv.day === today() ? 6 * 36e5 : 0)) return;
+  tvBusy = true;
+  try { tv = { id, day: today(), tried: Date.now(), ...await fetchTelly({ user: tvUser(), key: tvKey() }, today()) }; }
+  catch (e) { tv = { ...(mine ? tv : { id }), tried: Date.now(), fault: e.code || "trouble" }; }
+  tvBusy = false;
+  try { localStorage.setItem(TV, JSON.stringify(tv)); } catch {}
+  draw(); if (tvId() !== id) telly();
+}
+const tvState = () => !tvKey() ? "" : tv.id !== tvId() || (tvBusy && !tv.shows) ? "Asking Trakt…" : tv.fault ? { blocked: "Trakt didn't answer. Check that the app on Trakt lists this address under JavaScript origins.", badkey: "Trakt doesn't accept that ID. Check that all of it was copied.", private: "Trakt says that profile is private, or the ID is wrong.", missing: "Trakt can't find that profile.", busy: "Trakt is busy. It'll try again in a bit." }[tv.fault] || "Trakt isn't answering properly. It'll try again in a bit." : `Connected. Following ${tv.shows.length} ${tv.shows.length === 1 ? "show" : "shows"}.`;
 
 /* ---------- small pieces ---------- */
 const ICON = {
@@ -132,7 +151,7 @@ const screens = {
         return `<li class="${past ? "past" : ""} ${d === now ? "now" : ""}"><button class="day" data-do="day" data-d="${d}">
           <span class="when"><b>${dayName(d).slice(0, 3)}</b><small>${fromIso(d).getDate()}</small></span>
           ${r ? plate(r) : `<span class="plate none" aria-hidden="true"><i>${p?.out ? "🥡" : ""}</i></span>`}
-          <span class="what">${events(d).map(e => `<small class="event">${e.emoji} ${esc(e.name)}</small>`).join("")}<b>${r ? esc(r.name) : p?.out ? "Not cooking" : "Nothing yet"}</b><small>${r ? `${r.minutes} min · for ${p.serves || people()}` : p?.out ? "Eating out, takeaway or leftovers" : past ? "" : "Tap to choose"}</small>${shiftLine(d, r, past)}${trips.includes(d) ? `<small class="shift shopday">🛒 ${shopWhen(d)}</small>` : ""}${r ? warn(r) : ""}</span></button>
+          <span class="what">${events(d).map(e => `<small class="event">${e.emoji} ${esc(e.name)}</small>`).join("")}<b>${r ? esc(r.name) : p?.out ? "Not cooking" : "Nothing yet"}</b><small>${r ? `${r.minutes} min · for ${p.serves || people()}` : p?.out ? "Eating out, takeaway or leftovers" : past ? "" : "Tap to choose"}</small>${shiftLine(d, r, past)}${trips.includes(d) ? `<small class="shift shopday">🛒 ${shopWhen(d)}</small>` : ""}${tvOn(d).map(t => `<small class="shift telly">📺 ${esc(t.title)} ${t.ep}${t.time ? `, ${t.time}` : ""}</small>`).join("")}${r ? warn(r) : ""}</span></button>
           ${p && !past ? `<button class="lock" data-do="lock" data-d="${d}" aria-pressed="${!!p.lock}" aria-label="${p.lock ? "Unlock" : "Lock"} ${dayName(d)}">${icon(p.lock ? "lock" : "open")}</button>` : ""}</li>`;
       }).join("")}</ol>
       ${wants.length ? `<section class="block"><h2>Also shopping for</h2>${wants.map(([id, v]) => `<div class="row line"><a href="#recipe/${esc(id)}">${esc(recipe(id).name)}</a><span class="row gap">${stepper(v.serves, "wantserves", `data-id="${esc(id)}"`)}</span></div>`).join("")}</section>` : ""}
@@ -182,6 +201,10 @@ const screens = {
     return `<section class="block"><h2>This phone</h2><p>Signed in as <b>${esc(store.name)}</b>. ${{ ok: "Everything's saved.", saving: "Saving…", offline: "No signal. Changes will be sent when it's back.", key: "The access key has stopped working. Sign out and enter a new one.", readonly: "The access key can read but not save. It needs Contents set to “Read and write”.", trouble: "GitHub isn't answering properly. It'll keep trying." }[store.status] || ""}</p></section>
       <section class="block"><h2>Set up the other phone</h2><p>Open this app's address there, then scan this code with the camera and copy the text into the key box. Anyone who has the key can change your recipes and lists, so only show it to each other.</p>
         <button class="big plain" data-do="qr">Show the key as a code</button><div id="qr"></div></section>
+      ${tvUser() ? `<section class="block"><h2>Telly</h2><p>New episodes of what you're watching, shown in the week. From <b>${esc(tvUser())}</b> on Trakt.</p>
+        ${tvKey() ? `<p role="status">${esc(tvState())}</p>${tv.shows?.length && tv.id === tvId() ? `<details><summary>Choose which shows count</summary>${[...tv.shows].sort((a, b) => a.title.localeCompare(b.title)).map(s => `<label class="row line"><span>${esc(s.title)}</span><input type="checkbox" data-change="tvshow" data-id="${esc(s.id)}" ${get("tvhide/" + s.id) ? "" : "checked"}></label>`).join("")}</details>` : ""}<div class="pair"><button class="big plain" data-do="tvagain">Check again</button><button class="big plain" data-do="tvoff">Disconnect</button></div>`
+        : `<form class="stack" data-submit="tv"><label>Trakt Client ID<input id="tvkey" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200" required></label><button class="big">Connect</button></form>`}
+        <p class="small">Uses Trakt, but isn't endorsed or certified by Trakt.</p></section>` : ""}
       ${hidden.length ? `<section class="block"><h2>Removed recipes</h2>${hidden.map(r => `<div class="row line"><span>${esc(r.name)}</span><button class="quiet" data-do="unhide" data-id="${esc(r.id)}">Put back</button></div>`).join("")}</section>` : ""}
       <section class="block"><button class="quiet" data-do="signout">Sign out of this phone</button><p class="small">Version ${VERSION}</p></section>`;
   },
@@ -269,6 +292,8 @@ const actions = {
     toast(`${name}: ${!when || !tripsOf(start) ? "added to the list" : when === "sooner" ? "needed before the next shop" : `buy it on ${dayName(when)}`}`, () => set(before));
   },
   unneed: b => { const start = weekStart(), k = b.dataset.k; change({ [`need/${start}/${k}`]: null, [`tick/${start}/${k}`]: null }, "Back on the cupboard list"); },
+  tvagain: () => { telly(true); draw(); },
+  tvoff: () => change({ "tv/key": null }, "Trakt disconnected"),
   extratick: b => { const k = "extra/" + b.dataset.id, v = get(k); set({ [k]: { ...v, done: !v.done } }); },
   clearextras: () => change(Object.fromEntries(all("extra/").filter(e => e[1].done).map(e => ["extra/" + e[0], null])), "Cleared"),
   unlink: b => change({ ["link/" + b.dataset.id]: null }, "Link removed"),
@@ -285,6 +310,7 @@ function sendLink(text, note = "") {
 const submits = {
   link() { if (sendLink($("#link").value, $("#linknote").value)) { $("#link").value = $("#linknote").value = ""; draw(true); } },
   extra() { const text = $("#extra").value.trim(); if (!text) return; ui.extra = $("#extra").value = ""; set({ ["extra/" + uid()]: { text, done: false } }); $("#extra")?.focus({ preventScroll: true }); },
+  tv() { const key = $("#tvkey").value.trim(); if (!key) return; $("#tvkey").value = ""; set({ "tv/key": key }); telly(true); draw(true); },
   async signin(form) {
     const key = $("#key").value.trim(), name = $("#name").value.trim(), b = form.querySelector("button"); b.disabled = true; $("#oops").textContent = "Checking…";
     const got = await tryKey(key); b.disabled = false;
@@ -294,13 +320,13 @@ const submits = {
 };
 document.addEventListener("click", e => { const b = e.target.closest("[data-do]"); if (b && !b.disabled) actions[b.dataset.do]?.(b); else if (e.target === sheet) sheet.close(); });
 document.addEventListener("submit", e => { e.preventDefault(); submits[e.target.dataset.submit]?.(e.target); });
-document.addEventListener("change", e => { const c = e.target.dataset?.change; if (c === "dinner") set({ ["dinner/" + e.target.dataset.id]: e.target.checked }); });
+document.addEventListener("change", e => { const c = e.target.dataset?.change; if (c === "dinner") set({ ["dinner/" + e.target.dataset.id]: e.target.checked }); if (c === "tvshow") set({ ["tvhide/" + e.target.dataset.id]: e.target.checked ? null : true }); });
 document.addEventListener("input", e => {
   if (e.target.id === "extra") ui.extra = e.target.value;
   if (e.target.id === "find") { ui.find = e.target.value; const t = document.createElement("div"); t.innerHTML = screens.recipes(); $(".cards")?.replaceWith(t.querySelector(".cards")); }
 });
 document.addEventListener("focusout", () => setTimeout(() => { if (stale) draw(); }, 150));
-document.addEventListener("visibilitychange", () => { if (!document.hidden && store.key) draw(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && store.key) { draw(); telly(); } });
 addEventListener("hashchange", () => { if (sheet.open) sheet.close(); draw(true); });
 
 /* ---------- off we go ---------- */
@@ -316,7 +342,7 @@ if (q.has("share_text") || q.has("share_url") || q.has("share_title")) {
   try { sessionStorage.setItem("tea.share", [q.get("share_url"), q.get("share_text"), q.get("share_title")].filter(Boolean).join(" ")); } catch {}
   history.replaceState(null, "", location.pathname + "#links");
 }
-store.listeners.add(() => draw());
+store.listeners.add(() => { draw(); telly(); });
 draw(true);
 if (store.key) begin();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
