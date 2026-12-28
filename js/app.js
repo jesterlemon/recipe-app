@@ -57,7 +57,11 @@ function tripsOf(start) {
   const good = shopDays(rota(), [addDays(start, -2), addDays(start, -1), ...weekDays(start)], shopFrom());
   return pickTrips(good, mealsIn(start).map(m => m.date).filter(d => d >= today()), d => shift(d)?.kind === "off");
 }
-const buckets = start => { const meals = mealsIn(start), trips = tripsOf(start); return trips ? split(meals, trips, today()) : split(meals.map(m => ({ ...m, date: undefined })), [], today()); };
+const needed = start => new Set(all(`need/${start}/`).map(([k]) => k));
+const buckets = start => { const meals = mealsIn(start), trips = tripsOf(start), need = needed(start); return trips ? split(meals, trips, today(), need) : split(meals.map(m => ({ ...m, date: undefined })), [], today(), need); };
+// cupboard things for the dinners still to come, but not the ones they've said they're out of
+const cupboardOf = start => { const meals = mealsIn(start), always = new Set(build(meals).filter(l => l.staple).map(l => l.key)), need = needed(start);
+  return build(meals.filter(m => !m.date || m.date >= today() || !tripsOf(start))).filter(l => always.has(l.key) && !need.has(l.key)).map(l => ({ ...l, upto: l.sums, before: null })); };
 const names = ds => ds.map(d => dayName(d).slice(0, 3)).join(", ");
 const shopWhen = d => shift(d)?.kind === "off" ? (fromIso(d).getDay() ? "Good day to shop" : "Shop by mid-afternoon") : "Good night to shop";
 const stepper = (n, act, data = "") => `<span class="stepper"><button data-do="${act}" data-by="-1" ${data} aria-label="Fewer">−</button><b>${n}</b><button data-do="${act}" data-by="1" ${data} aria-label="More">+</button></span>`;
@@ -139,9 +143,9 @@ const screens = {
   shop() {
     const start = weekStart(), tick = l => get(`tick/${start}/${l.key}`), extras = all("extra/").sort((a, b) => a[2] - b[2]);
     const bags = buckets(start), live = bags.filter(b => b.when !== "past"), planned = !!tripsOf(start)?.length || live.some(b => b.dates.length);
-    const staples = build(mealsIn(start)).filter(l => l.staple).map(l => ({ ...l, upto: l.sums, before: null }));
+    const staples = cupboardOf(start), need = needed(start);
     const lines = live.flatMap(b => b.lines), total = lines.length + extras.length, done = lines.filter(l => got(l, tick(l))).length + extras.filter(e => e[1].done).length;
-    const line = when => l => { const on = got(l, tick(l)); return `<li><button data-do="tick" data-k="${esc(l.key)}" data-w="${esc(when)}" aria-pressed="${on}"><i>${on ? icon("tick") : ""}</i><span><b>${esc(l.item)}</b><small>${esc(l.for.join(", "))}</small>${l.freeze ? `<small class="shift">For ${dayName(l.freeze)}: check the date, or freeze it</small>` : ""}</span><em>${parts(l).map(([n, u]) => l.size && u ? `${amountText(n, "")} × ${esc(l.size)}` : esc(amountText(n, u))).join(" + ")}</em></button></li>`; };
+    const line = when => l => { const on = got(l, tick(l)); return `<li><button data-do="tick" data-k="${esc(l.key)}" data-w="${esc(when)}" aria-pressed="${on}"><i>${on ? icon("tick") : ""}</i><span><b>${esc(l.item)}</b><small>${esc(l.for.join(", "))}</small>${l.freeze ? `<small class="shift">For ${dayName(l.freeze)}: check the date, or freeze it</small>` : ""}</span><em>${parts(l).map(([n, u]) => l.size && u ? `${amountText(n, "")} × ${esc(l.size)}` : esc(amountText(n, u))).join(" + ")}</em></button>${when === "cupboard" ? (on ? "" : `<button class="side" data-do="need" data-k="${esc(l.key)}" aria-label="Need to buy ${esc(l.item)}">Buy</button>`) : need.has(l.key) && !on ? `<button class="side plain" data-do="unneed" data-k="${esc(l.key)}" aria-label="${esc(l.item)}: back to the cupboard list">Undo</button>` : ""}</li>`; };
     const group = (t, ls, when, note = "") => ls.length ? `<h3>${t}</h3>${note}<ul>${ls.sort((a, b) => got(a, tick(a)) - got(b, tick(b))).map(line(when)).join("")}</ul>` : "";
     const aisles = b => AISLES.map(a => group(a, b.lines.filter(l => l.aisle === a), b.when)).join("");
     const head = b => {
@@ -153,11 +157,11 @@ const screens = {
     const past = bags.find(b => b.when === "past");
     return `${weekSwitch()}
       <section class="ticket"><div class="row"><h2>To get</h2><b>${done} of ${total}</b></div><div class="bar"><i style="width:${total ? done / total * 100 : 0}%"></i></div>
-      ${planned && staples.length ? `<button class="big plain fold" data-do="cupboard" aria-expanded="${!!ui.cupboard}">${ui.cupboard ? "Hide" : "Check"} the cupboard (${staples.length} things)</button>${ui.cupboard ? group("In the cupboard?", staples, "cupboard", '<p class="small">For the whole week. You may well have these already.</p>') : ""}` : ""}
+      ${planned && staples.length ? `<button class="big plain fold" data-do="cupboard" aria-expanded="${!!ui.cupboard}">${ui.cupboard ? "Hide" : "Check"} the cupboard (${staples.length} things)</button>${ui.cupboard ? group("In the cupboard?", staples, "cupboard", '<p class="small">Tick what you\'ve got. Tap Buy if you\'re out, and it moves to the right shopping day.</p>') : ""}` : ""}
       ${live.map(b => head(b) + aisles(b)).join("")}
       ${extras.length ? `<h3>Added by hand</h3><ul>${extras.map(([id, v]) => `<li><button data-do="extratick" data-id="${esc(id)}" aria-pressed="${!!v.done}"><i>${v.done ? icon("tick") : ""}</i><span><b>${esc(v.text)}</b></span></button></li>`).join("")}</ul>` : ""}
       ${total ? "" : '<p class="none">Nothing yet. Plan some dinners, or add something below.</p>'}
-      ${group("Check the cupboard first", planned ? [] : staples, "cupboard", '<p class="small">You may well have these already.</p>')}
+      ${group("Check the cupboard first", planned ? [] : staples, "cupboard", '<p class="small">Tick what you\'ve got. Tap Buy if you\'re out, and it joins the list.</p>')}
       ${past ? `<details><summary>For days gone by</summary>${aisles(past)}</details>` : ""}
       <form class="add" data-submit="extra"><input id="extra" value="${esc(ui.extra)}" placeholder="Bin bags, milk…" aria-label="Add something else" autocomplete="off" maxlength="80"><button>Add</button></form>
       ${extras.some(e => e[1].done) ? '<button class="quiet" data-do="clearextras">Clear the ticked ones added by hand</button>' : ""}</section>`;
@@ -254,9 +258,17 @@ const actions = {
   },
   tick: b => {
     const start = weekStart(), { k, w } = b.dataset, key = `tick/${start}/${k}`;
-    const l = w === "cupboard" ? build(mealsIn(start)).filter(x => x.key === k).map(x => ({ ...x, upto: x.sums, before: null }))[0] : buckets(start).find(x => x.when === w)?.lines.find(x => x.key === k);
+    const l = w === "cupboard" ? cupboardOf(start).find(x => x.key === k) : buckets(start).find(x => x.when === w)?.lines.find(x => x.key === k);
     if (l) set({ [key]: got(l, get(key)) ? l.before : l.upto });
   },
+  need: b => {
+    const start = weekStart(), k = b.dataset.k, l = cupboardOf(start).find(x => x.key === k); if (!l) return;
+    const name = l.item[0].toUpperCase() + l.item.slice(1), keys = { [`need/${start}/${k}`]: true, [`tick/${start}/${k}`]: null };
+    const before = Object.fromEntries(Object.keys(keys).map(x => [x, get(x)])); set(keys);
+    const when = buckets(start).find(x => x.when !== "past" && x.lines.some(y => y.key === k))?.when;
+    toast(`${name}: ${!when || !tripsOf(start) ? "added to the list" : when === "sooner" ? "needed before the next shop" : `buy it on ${dayName(when)}`}`, () => set(before));
+  },
+  unneed: b => { const start = weekStart(), k = b.dataset.k; change({ [`need/${start}/${k}`]: null, [`tick/${start}/${k}`]: null }, "Back on the cupboard list"); },
   extratick: b => { const k = "extra/" + b.dataset.id, v = get(k); set({ [k]: { ...v, done: !v.done } }); },
   clearextras: () => change(Object.fromEntries(all("extra/").filter(e => e[1].done).map(e => ["extra/" + e[0], null])), "Cleared"),
   unlink: b => change({ ["link/" + b.dataset.id]: null }, "Link removed"),

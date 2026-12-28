@@ -83,3 +83,12 @@ test("deal: one open day still varies, and never hands back the same dinner", ()
   for (let n = 0; n < 60; n++) { const [w] = deal([{ date: "2026-12-28", open: true, fixed: null, was }], pool, { shifts: ["late"] }); assert.notEqual(w.id, was); seen.add(was = w.id); }
   assert.ok(seen.size >= 5);
 });
+test("out of a cupboard thing: bought once, on the first day that needs it", () => {
+  const [mo, tu, we, th, fr, sa] = weekDays("2027-01-04"), I = (item, amount, aisle, staple) => ({ item, amount, unit: "g", aisle, staple });
+  const M = (date, ...ings) => ({ date, serves: 2, recipe: { name: date, serves: 2, ingredients: ings } }), F = "Fridge", T = "Tins, jars and dry";
+  const meals = [M(mo, I("butter", 10, F, true)), M(tu, I("salt", 1, T, true)), M(th, I("butter", 20, F, true), I("milk", 5, F)), M(sa, I("butter", 30, F, true), I("cumin", 2, T, true), I("salt", 1, T, true))];
+  const at = (need, trips = [we, sa]) => Object.fromEntries(split(meals, trips, tu, new Set(need)).flatMap(b => b.lines.map(l => [l.key, [b.when, l.sums.g, l.upto.g]])));
+  assert.deepEqual(at([]), { milk: [we, 5, 5] });
+  assert.deepEqual(at(["butter", "cumin", "salt"]), { milk: [we, 5, 5], butter: [we, 50, 50], cumin: [sa, 2, 2], salt: ["sooner", 2, 2] });
+  assert.deepEqual(at(["butter"], []).butter, ["sooner", 50, 50]);
+});

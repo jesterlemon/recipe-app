@@ -14,7 +14,7 @@ export function prune(map, now = Date.now()) {
   const oldest = addDays(iso(new Date(now)), -42), out = {};
   for (const k in map) {
     const { v, t } = map[k], [kind, date] = k.split("/");
-    if (["plan", "tick", "want"].includes(kind) && date < oldest) continue;
+    if (["plan", "tick", "want", "need"].includes(kind) && date < oldest) continue;
     if (v === null && now - t > 42 * DAY) continue;
     if (kind === "extra" && v?.done && now - t > 14 * DAY) continue;
     out[k] = map[k];

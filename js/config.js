@@ -1,3 +1,3 @@
 export const REPO = "jesterlemon/recipe-data";
 export const BRANCH = "main";
-export const VERSION = "8";
+export const VERSION = "9";
