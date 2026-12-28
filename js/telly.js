@@ -1,17 +1,9 @@
 // New episodes of the shows you've been watching, read from a public Trakt profile. Only the app's ID is needed, no sign-in.
 import { iso, addDays } from "./util.js";
 const API = "https://api.trakt.tv";
+const OVER = ["ended", "canceled", "cancelled"];
 const oops = code => Object.assign(new Error(code), { code });
 
-// the shows worth asking about: anything watched that could still come back, latest first
-export function watching(rows) {
-  const seen = new Map();
-  for (const w of rows) {
-    const id = w.show?.ids?.slug || w.show?.ids?.trakt;
-    if (id && !["ended", "canceled", "cancelled"].includes(w.show.status)) seen.set(String(id), { id: String(id), title: w.show.title, last: w.last_watched_at || "", sure: !!w.show.status });
-  }
-  return [...seen.values()].sort((a, b) => b.last.localeCompare(a.last)).slice(0, 250);
-}
 // Trakt's times are UTC. The phone's own clock turns a Sunday night in New York into a Monday here.
 export const airing = (show, eps, from, to) => eps.filter(e => e.season > 0 && e.first_aired).map(e => {
   const t = new Date(e.first_aired); return { id: show.id, title: show.title, s: e.season, e: e.number, at: t.getTime(), d: iso(t) };
@@ -28,29 +20,53 @@ export function onDay(eps, d, hidden = () => false) {
   });
 }
 
-export async function fetchTelly({ user, key }, today, get = fetch) {
-  const ask = async path => {
-    let res; try { res = await get(API + path, { headers: { "Content-Type": "application/json", "trakt-api-version": "2", "trakt-api-key": key } }); } catch { throw oops("blocked"); }
-    if (res.status === 204) return null;
-    if (res.ok) return res.json();
-    throw oops({ 401: "private", 403: "badkey", 404: "missing", 429: "busy" }[res.status] || "trouble");
-  };
-  const rows = [];
+const asker = (key, get, wait) => async (path, tries = 4) => {
+  let res; try { res = await get(API + path, { headers: { "Content-Type": "application/json", "trakt-api-version": "2", "trakt-api-key": key } }); } catch { throw oops("blocked"); }
+  if (res.status === 204) return null;
+  if (res.ok) return res.json();
+  if (res.status === 429 && tries > 1) { await wait(15000); return asker(key, get, wait)(path, tries - 1); }
+  throw oops({ 401: "private", 403: "badkey", 404: "missing", 429: "busy" }[res.status] || "trouble");
+};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const each = async (list, f) => { const q = [...list], work = async () => { while (q.length) try { await f(q.shift()); } catch (e) { if (e.code !== "missing") { q.length = 0; throw e; } } }; await Promise.all([work(), work(), work(), work()]); };
+
+export async function searchShows(key, text, get = fetch) {
+  const got = await asker(key, get, sleep)(`/search/show?query=${encodeURIComponent(text)}&limit=6`) || [];
+  return got.filter(x => x.show?.ids?.slug).map(x => ({ id: x.show.ids.slug, title: x.show.title, year: x.show.year }));
+}
+
+// Trakt's list of watched shows has gaps, so it's topped up from the bare list of IDs and, when `deep`, the whole viewing history.
+// known: what earlier visits learned, trakt id -> [slug, title, is it over]. added: shows they put in by hand.
+export async function fetchTelly({ user, key, known = {}, added = [], deep = true }, today, get = fetch, wait = sleep) {
+  const ask = asker(key, get, wait), me = `/users/${encodeURIComponent(user)}`, rows = [], ids = new Set(Object.keys(known));
+  known = { ...known };
+  const learn = s => { if (s?.ids?.trakt && s.status) known[s.ids.trakt] = [String(s.ids.slug || s.ids.trakt), s.title, OVER.includes(s.status)]; };
   for (let page = 1, seen = 0; page <= 12; page++) {
-    const got = await ask(`/users/${encodeURIComponent(user)}/watched/shows?extended=full&page=${page}&limit=250`) || [];
+    const got = await ask(`${me}/watched/shows?extended=full&page=${page}&limit=250`) || [];
     rows.push(...got); const n = new Set(rows.map(r => r.show?.ids?.trakt)).size;
     if (!got.length || n === seen) break; seen = n;
   }
-  const shows = watching(rows), queue = [...shows], eps = [], to = addDays(today, 14), live = new Set();
-  const work = async () => {
-    for (let s; (s = queue.shift());) try {
-      const next = await ask(`/shows/${s.id}/next_episode?extended=full`);
-      if (next) live.add(s.id);
-      if (!next?.first_aired || iso(new Date(next.first_aired)) > to) continue;
-      const season = await ask(`/shows/${s.id}/seasons/${next.season}?extended=full`) || [];
-      eps.push(...airing(s, season.length ? season : [next], addDays(today, -7), to));
-    } catch (e) { if (e.code !== "missing") { queue.length = 0; throw e; } }
-  };
-  await Promise.all([work(), work(), work()]);
-  return { eps, shows: shows.filter(s => s.sure || live.has(s.id)).map(({ id, title }) => ({ id, title })) };
+  rows.forEach(r => { if (r.show?.ids?.trakt) ids.add(String(r.show.ids.trakt)); learn(r.show); });
+  try { Object.keys(await ask(`${me}/watched/shows?extended=min`) || {}).filter(k => /^\d+$/.test(k)).forEach(k => { if (+k > 0) ids.add(k); }); } catch {}
+  let walked = false;
+  if (deep) try {
+    for (let page = 1, last = ""; page <= 80; page++) {
+      const got = await ask(`${me}/history/shows?page=${page}&limit=250`) || [], mark = String(got[0]?.id ?? "");
+      if (!got.length || mark === last) break; last = mark;
+      got.forEach(h => { if (h.show?.ids?.trakt) ids.add(String(h.show.ids.trakt)); });
+    }
+    walked = true;
+  } catch {}
+  // a plain list of IDs could hold numbers that aren't shows, which Trakt answers with "not found"
+  await each([...ids].filter(id => !known[id]).slice(0, 700), async id => learn(await ask(`/shows/${id}?extended=full`)));
+  const shows = new Map(added.map(a => [a.id, { ...a, added: true }]));
+  for (const [slug, title, over] of Object.values(known)) if (!over && !shows.has(slug)) shows.set(slug, { id: slug, title });
+  const eps = [], to = addDays(today, 14);
+  await each(shows.values(), async s => {
+    const next = await ask(`/shows/${s.id}/next_episode?extended=full`);
+    if (!next?.first_aired || iso(new Date(next.first_aired)) > to) return;
+    const season = await ask(`/shows/${s.id}/seasons/${next.season}?extended=full`) || [];
+    eps.push(...airing(s, season.length ? season : [next], addDays(today, -7), to));
+  });
+  return { eps, shows: [...shows.values()], known, seen: Object.keys(known).length, walked };
 }

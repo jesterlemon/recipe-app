@@ -5,7 +5,7 @@ import { shiftOn, shopDays, QUICK } from "./rota.js";
 import { eventsOn, comingUp, suits } from "./days.js";
 import { pickTrips, split, got } from "./trips.js";
 import { build, isTicked, parts, AISLES } from "./shopping.js";
-import { fetchTelly, onDay } from "./telly.js";
+import { fetchTelly, searchShows, onDay } from "./telly.js";
 import { VERSION } from "./config.js";
 
 const $ = s => document.querySelector(s), view = $("#view"), sheet = $("#sheet");
@@ -37,20 +37,21 @@ const shortDate = d => fromIso(d).toLocaleDateString("en-GB", { day: "numeric", 
 /* ---------- telly ---------- */
 const TV = "tea.telly";
 let tv = (() => { try { return JSON.parse(localStorage.getItem(TV)) || {}; } catch { return {}; } })(), tvBusy = false;
-const tvUser = () => book().household?.telly?.user, tvKey = () => get("tv/key") || "", tvId = () => `2/${tvUser()}/${tvKey()}`;
+const tvUser = () => book().household?.telly?.user, tvKey = () => get("tv/key") || "", tvId = () => `3/${tvUser()}/${tvKey()}`;
+const tvAdded = () => all("tvadd/").map(([id, v]) => ({ id, title: v.title }));
 const tvOn = d => tvKey() && tv.id === tvId() ? onDay(tv.eps || [], d, id => !!get("tvhide/" + id)) : [];
 async function telly(force) {
   if (!tvUser() || !tvKey() || tvBusy || navigator.onLine === false) return;
-  const id = tvId(), mine = tv.id === id, age = Date.now() - (mine && tv.tried || 0);
-  if (!force && mine && age < (tv.fault ? 10 * 6e4 : tv.day === today() ? 6 * 36e5 : 0)) return;
+  const id = tvId(), mine = tv.id === id, added = tvAdded(), fresh = mine && !tv.fault && added.some(a => !tv.shows?.some(s => s.id === a.id)), deep = !mine || !tv.walkedAt || Date.now() - tv.walkedAt > 7 * 864e5, age = Date.now() - (mine && tv.tried || 0);
+  if (!force && !fresh && mine && age < (tv.fault ? 10 * 6e4 : tv.day === today() ? 6 * 36e5 : 0)) return;
   tvBusy = true;
-  try { tv = { id, day: today(), tried: Date.now(), ...await fetchTelly({ user: tvUser(), key: tvKey() }, today()) }; }
+  try { const { walked, ...got } = await fetchTelly({ user: tvUser(), key: tvKey(), known: mine && tv.known || {}, added, deep }, today()); tv = { id, day: today(), tried: Date.now(), walkedAt: walked ? Date.now() : mine && tv.walkedAt || 0, ...got }; }
   catch (e) { tv = { ...(mine ? tv : { id }), tried: Date.now(), fault: e.code || "trouble" }; }
   tvBusy = false;
   try { localStorage.setItem(TV, JSON.stringify(tv)); } catch {}
   draw(); if (tvId() !== id) telly();
 }
-const tvState = () => !tvKey() ? "" : tv.id !== tvId() || (tvBusy && !tv.shows) ? "Asking Trakt…" : tv.fault ? { blocked: "Trakt didn't answer. Check that the app on Trakt lists this address under JavaScript origins.", badkey: "Trakt doesn't accept that ID. Check that all of it was copied.", private: "Trakt says that profile is private, or the ID is wrong.", missing: "Trakt can't find that profile.", busy: "Trakt is busy. It'll try again in a bit." }[tv.fault] || "Trakt isn't answering properly. It'll try again in a bit." : `Connected. Following ${tv.shows.length} ${tv.shows.length === 1 ? "show" : "shows"}.`;
+const tvState = () => !tvKey() ? "" : tv.id !== tvId() || (tvBusy && !tv.shows) ? "Asking Trakt…" : tv.fault ? { blocked: "Trakt didn't answer. Check that the app on Trakt lists this address under JavaScript origins.", badkey: "Trakt doesn't accept that ID. Check that all of it was copied.", private: "Trakt says that profile is private, or the ID is wrong.", missing: "Trakt can't find that profile.", busy: "Trakt is busy. It'll try again in a bit." }[tv.fault] || "Trakt isn't answering properly. It'll try again in a bit." : `Connected. ${tv.seen} watched on Trakt, ${tv.shows.length} still running or added by you.`;
 
 /* ---------- small pieces ---------- */
 const ICON = {
@@ -202,7 +203,8 @@ const screens = {
       <section class="block"><h2>Set up the other phone</h2><p>Open this app's address there, then scan this code with the camera and copy the text into the key box. Anyone who has the key can change your recipes and lists, so only show it to each other.</p>
         <button class="big plain" data-do="qr">Show the key as a code</button><div id="qr"></div></section>
       ${tvUser() ? `<section class="block"><h2>Telly</h2><p>New episodes of what you're watching, shown in the week. From <b>${esc(tvUser())}</b> on Trakt.</p>
-        ${tvKey() ? `<p role="status">${esc(tvState())}</p>${tv.shows?.length && tv.id === tvId() ? `<details><summary>Choose which shows count</summary>${[...tv.shows].sort((a, b) => a.title.localeCompare(b.title)).map(s => `<label class="row line"><span>${esc(s.title)}</span><input type="checkbox" data-change="tvshow" data-id="${esc(s.id)}" ${get("tvhide/" + s.id) ? "" : "checked"}></label>`).join("")}</details>` : ""}<div class="pair"><button class="big plain" data-do="tvagain">Check again</button><button class="big plain" data-do="tvoff">Disconnect</button></div>`
+        ${tvKey() ? `<p role="status">${esc(tvState())}</p>${tv.shows?.length && tv.id === tvId() ? `<details><summary>Choose which shows count</summary>${[...tv.shows].sort((a, b) => a.title.localeCompare(b.title)).map(s => `<label class="row line"><span>${esc(s.title)}</span><input type="checkbox" data-change="tvshow" data-id="${esc(s.id)}" ${get("tvhide/" + s.id) ? "" : "checked"}></label>`).join("")}</details>` : ""}
+        <form class="add" data-submit="tvfind"><input id="tvfind" placeholder="Missing one? Search for it" aria-label="Search for a show to add" autocomplete="off" maxlength="80" required><button>Find</button></form>${ui.tvfound ? (typeof ui.tvfound === "string" ? `<p class="small" role="status">${esc(ui.tvfound)}</p>` : ui.tvfound.map(s => `<div class="row line"><span>${esc(s.title)}${s.year ? ` <small>(${s.year})</small>` : ""}</span>${tvAdded().some(a => a.id === s.id) || (tv.shows || []).some(a => a.id === s.id) ? "<small>On the list</small>" : `<button class="quiet" data-do="tvadd" data-id="${esc(s.id)}">Add</button>`}</div>`).join("")) : ""}<div class="pair"><button class="big plain" data-do="tvagain">Check again</button><button class="big plain" data-do="tvoff">Disconnect</button></div>`
         : `<form class="stack" data-submit="tv"><label>Trakt Client ID<input id="tvkey" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200" required></label><button class="big">Connect</button></form>`}
         <p class="small">Uses Trakt, but isn't endorsed or certified by Trakt.</p></section>` : ""}
       ${hidden.length ? `<section class="block"><h2>Removed recipes</h2>${hidden.map(r => `<div class="row line"><span>${esc(r.name)}</span><button class="quiet" data-do="unhide" data-id="${esc(r.id)}">Put back</button></div>`).join("")}</section>` : ""}
@@ -292,6 +294,7 @@ const actions = {
     toast(`${name}: ${!when || !tripsOf(start) ? "added to the list" : when === "sooner" ? "needed before the next shop" : `buy it on ${dayName(when)}`}`, () => set(before));
   },
   unneed: b => { const start = weekStart(), k = b.dataset.k; change({ [`need/${start}/${k}`]: null, [`tick/${start}/${k}`]: null }, "Back on the cupboard list"); },
+  tvadd: b => { const s = Array.isArray(ui.tvfound) && ui.tvfound.find(x => x.id === b.dataset.id); if (s) change({ ["tvadd/" + s.id]: { title: s.title }, ["tvhide/" + s.id]: null }, `${s.title} added`); },
   tvagain: () => { telly(true); draw(); },
   tvoff: () => change({ "tv/key": null }, "Trakt disconnected"),
   extratick: b => { const k = "extra/" + b.dataset.id, v = get(k); set({ [k]: { ...v, done: !v.done } }); },
@@ -310,6 +313,12 @@ function sendLink(text, note = "") {
 const submits = {
   link() { if (sendLink($("#link").value, $("#linknote").value)) { $("#link").value = $("#linknote").value = ""; draw(true); } },
   extra() { const text = $("#extra").value.trim(); if (!text) return; ui.extra = $("#extra").value = ""; set({ ["extra/" + uid()]: { text, done: false } }); $("#extra")?.focus({ preventScroll: true }); },
+  async tvfind() {
+    const text = $("#tvfind").value.trim(); if (!text) return;
+    ui.tvfound = "Looking…"; $("#tvfind").value = ""; draw();
+    try { const got = await searchShows(tvKey(), text); ui.tvfound = got.length ? got : `Trakt has nothing called “${text}”.`; } catch { ui.tvfound = "Trakt didn't answer. Try again in a minute."; }
+    draw();
+  },
   tv() { const key = $("#tvkey").value.trim(); if (!key) return; $("#tvkey").value = ""; set({ "tv/key": key }); telly(true); draw(true); },
   async signin(form) {
     const key = $("#key").value.trim(), name = $("#name").value.trim(), b = form.querySelector("button"); b.disabled = true; $("#oops").textContent = "Checking…";
