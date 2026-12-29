@@ -116,6 +116,23 @@ test("telly: signed in, everything on Trakt counts, and nothing already seen is 
   for (const [status, code] of [[401, "signin"], [403, "badkey"], [429, "busy"]]) await assert.rejects(fetchTelly(opts, "2026-12-28", async () => ({ ok: false, status }), async () => {}), e => e.code === code);
   await assert.rejects(fetchTelly(opts, "2026-12-28", async () => { throw new TypeError(); }), e => e.code === "blocked");
 });
+test("telly: spots a rewatch of something already finished", async () => {
+  const { again, fetchTelly } = await import("../js/telly.js");
+  const P = (seasons, reset_at = null) => ({ reset_at, seasons: seasons.map((l, i) => ({ number: i + 1, episodes: l.map((d, j) => ({ number: j + 1, completed: !!d, last_watched_at: d && d + "T20:00:00Z" })) })) });
+  const at = p => { const e = again(p); return e && `S${e.season} E${e.number}`; }, o = "2024-01-01", o2 = "2024-01-09", n = "2026-12-27", n2 = "2026-12-28";
+  assert.equal(at(P([[n, n2, o, o], [o2, o2]])), "S1 E3");
+  assert.equal(at(P([[n, n2], [o, o2]])), "S2 E1");               // over a season break
+  assert.equal(at(P([[n, o, o]])), "S1 E2");                      // only just begun again
+  assert.equal(at(P([[o, o], [n, n2]])), null);                   // finished again, or watched once
+  assert.equal(at(P([[o, n, null, null]])), null);                // first time through
+  assert.equal(at(P([[o, o, n, o2, o2]])), null);                 // one gap filled in
+  assert.equal(at(P([[n2, n2], [n, n]])), null);                  // ticked off out of order
+  assert.equal(at(P([[o, o]], "2026-12-28T00:00:00Z")), "S1 E1"); // started over on Trakt
+  assert.equal(at(P([])), null); assert.equal(at(null), null);
+  const show = { title: "Old", status: "ended", ids: { slug: "old", trakt: 5 } }, site = { "/sync/watched/shows": [{ show, last_watched_at: n2 + "T20:00:00Z" }], "/shows/5/progress/watched": P([[n, n2, o, o]]) };
+  const { picks, missed } = await fetchTelly({ key: "k" }, "2026-12-29", async u => ({ ok: true, status: 200, json: async () => site[new URL(u).pathname] || [] }));
+  assert.deepEqual(picks.map(p => [p.key, p.ep, p.again]), [["s:old", "S1 E3", true]]); assert.deepEqual(missed, []);
+});
 test("cooking turns: lates go to one, earlies to the other, and it evens out", async () => {
   const { cooks } = await import("../js/viewing.js");
   const run = (kinds, extra = {}) => [...cooks(kinds.map((shift, i) => ({ d: i, shift, ...extra[i] }))).values()];

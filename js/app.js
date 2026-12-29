@@ -41,7 +41,7 @@ const shortDate = d => fromIso(d).toLocaleDateString("en-GB", { day: "numeric", 
 /* ---------- telly ---------- */
 const TV = "tea.telly";
 let tv = (() => { try { return JSON.parse(localStorage.getItem(TV)) || {}; } catch { return {}; } })(), tvBusy = false;
-const tvUser = () => book().household?.telly?.user, tvKey = () => get("tv/key") || "", tvIn = () => !!tvKey() && signedIn(tvKey()), tvId = () => `4/${tvKey()}`, tvMine = () => tvIn() && tv.id === tvId();
+const tvUser = () => book().household?.telly?.user, tvKey = () => get("tv/key") || "", tvIn = () => !!tvKey() && signedIn(tvKey()), tvId = () => `5/${tvKey()}`, tvMine = () => tvIn() && tv.id === tvId();
 const tvAdded = () => all("tvadd/").map(([id, v]) => ({ id, title: v.title }));
 const plain = t => String(t).toLowerCase().replace(/[^a-z0-9]/g, "");
 const useList = (id, name) => get("tvlist/" + id) ?? (book().household?.telly?.lists || []).some(n => plain(n) === plain(name));
@@ -59,7 +59,7 @@ async function telly(force) {
 }
 const count = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const tvState = () => !tvMine() || (tvBusy && !tv.shows) ? "Asking Trakt…" : tv.fault ? { blocked: "Trakt didn't answer. Check that the app on Trakt lists this address under JavaScript origins.", badkey: "Trakt doesn't accept that ID. Check that all of it was copied.", signin: "Trakt wants you to sign in again.", busy: "Trakt is busy. It'll try again in a bit." }[tv.fault] || "Trakt isn't answering properly. It'll try again in a bit."
-  : `Signed in. ${count(tv.seen, "show")} watched. Suggestions come from ${count(tv.picks.filter(p => p.kind === "going").length, "show")} on the go, ${tv.picks.filter(p => p.kind === "new").length} not started and ${count(tv.picks.filter(p => p.kind === "film").length, "film")}.${tv.missed?.length ? ` Couldn't read: ${tv.missed.join(", ")}.` : ""}`;
+  : `Signed in. ${count(tv.seen, "show")} watched. Suggestions come from ${count(tv.picks.filter(p => p.kind === "going").length, "show")} on the go${tv.picks.some(p => p.again) ? ` (${count(tv.picks.filter(p => p.again).length, "rewatch").replace("rewatchs", "rewatches")})` : ""}, ${tv.picks.filter(p => p.kind === "new").length} not started and ${count(tv.picks.filter(p => p.kind === "film").length, "film")}.${tv.missed?.length ? ` Couldn't read: ${tv.missed.join(", ")}.` : ""}`;
 const pool = () => tvMine() ? (tv.picks || []).filter(p => !get("tvhide/" + p.id) || p.kind === "film") : [];
 const night = d => { const k = shift(d)?.kind; return { late: k === "late", free: freeNight(d, k, events(d).some(e => e.bank)), themes: [...themes(d), ...(events(d).some(e => e.emoji === "💛") ? ["romance"] : [])] }; };
 const watchWeek = start => viewing(weekDays(start).map(d => ({ d, night: night(d), saved: get("view/" + d) })), pool());
@@ -91,7 +91,7 @@ const shiftLine = (d, r, past) => { const s = shift(d); return s ? `<small class
 const length = m => m ? (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m} min`) : "";
 function nightRow(d, r, past, turn, w) {
   const cook = r && turn != null ? past ? `<span class="chip">🧑‍🍳 ${esc(crew()[turn])}</span>` : `<button class="chip" data-do="cook" data-d="${d}" aria-label="${esc(crew()[turn])} cooks on ${dayName(d)}. Swap">🧑‍🍳 ${esc(crew()[turn])}</button>` : "";
-  const see = w && !past ? `<span class="see">🍿 <b>${esc(w.title)}</b> <small>${esc([w.kind === "going" ? w.ep : w.kind === "film" ? "film" : "new show", w.kind === "film" ? length(w.mins) : ""].filter(Boolean).join(", "))}</small></span><button class="dice" data-do="reroll" data-d="${d}" aria-label="Suggest something else for ${dayName(d)}">🎲</button>` : "";
+  const see = w && !past ? `<span class="see">🍿 <b>${esc(w.title)}</b> <small>${esc([w.kind === "going" ? w.ep + (w.again ? ", rewatch" : "") : w.kind === "film" ? "film" : "new show", w.kind === "film" ? length(w.mins) : ""].filter(Boolean).join(", "))}</small></span><button class="dice" data-do="reroll" data-d="${d}" aria-label="Suggest something else for ${dayName(d)}">🎲</button>` : "";
   return cook || see ? `<div class="night">${cook}${see}</div>` : "";
 }
 // shopping trips for a week's dinners: from the weekend before, up to the last of them

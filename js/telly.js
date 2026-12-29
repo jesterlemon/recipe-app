@@ -50,6 +50,17 @@ async function pages(ask, path, id) {
   return [...rows.values()];
 }
 
+// Part-way through watching something again? Trakt still calls it finished, but keeps when each episode was last seen: the next one was seen
+// longer ago than the one just watched. Gives that next episode, or null. p: a show's watched progress.
+export function again(p) {
+  const eps = (p?.seasons || []).filter(s => s.number > 0).flatMap(s => (s.episodes || []).map(e => ({ season: s.number, number: e.number, t: e.completed && Date.parse(e.last_watched_at) || 0 }))).sort((a, b) => a.season - b.season || a.number - b.number);
+  const newest = Math.max(0, ...eps.map(e => e.t)), i = eps.findLastIndex(e => e.t === newest), next = eps[i + 1];
+  if (!newest) return null;
+  if (Date.parse(p.reset_at) > newest) return eps[0];   // told Trakt they're starting over, but not begun yet
+  if (!next?.t || newest - next.t < 7 * 864e5) return null;   // the end, somewhere new, or episodes ticked off out of order
+  return i === 0 || eps[i].number === 1 || eps[i - 1].t > next.t ? next : null;   // one old episode on its own is filling a gap
+}
+
 // added: shows put in by hand. useList: (slug, name) => whether that personal list counts for suggestions.
 export async function fetchTelly({ key, token, added = [], useList = () => false }, today, get = fetch, wait = sleep) {
   const ask = asker(key, get, wait, token), missed = [];
@@ -70,6 +81,10 @@ export async function fetchTelly({ key, token, added = [], useList = () => false
     const ago = daysAgo(p.last_watched_at), id = slugOf(show);
     begun.set(show.ids.trakt, { key: "s:" + id, kind: "going", id, title: show.title, ep: `S${e.season} E${e.number}`, w: ago < 31 ? 4 : ago < 92 ? 2 : ago < 183 ? 1 : .4, ago });
   }
+  await soft("what you're rewatching", () => each(watched.filter(r => daysAgo(r.last_watched_at) < 183), async ({ show, last_watched_at }) => {
+    const e = again(await ask(`/shows/${show.ids.trakt}/progress/watched?hidden=false&specials=false&count_specials=false`)), ago = daysAgo(last_watched_at), id = slugOf(show);
+    if (e) begun.set(show.ids.trakt, { key: "s:" + id, kind: "going", again: true, id, title: show.title, ep: `S${e.season} E${e.number}`, w: ago < 31 ? 4 : ago < 92 ? 2 : 1, ago });
+  }));
   const keep = ({ ago, ...p }) => { if (!picks.has(p.key)) picks.set(p.key, p); };
   begun.forEach(p => { if (p.ago <= 365 || added.some(a => a.id === p.id)) keep(p); });
   const seen = new Set(watched.map(showId)), genres = x => (x.genres || []).filter(g => ["holiday", "horror", "romance"].includes(g));
