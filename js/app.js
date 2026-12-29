@@ -6,7 +6,7 @@ import { eventsOn, comingUp, suits } from "./days.js";
 import { pickTrips, split, got } from "./trips.js";
 import { build, isTicked, parts, AISLES } from "./shopping.js";
 import { fetchTelly, searchShows, onDay } from "./telly.js";
-import { week as viewing, pickFor, themes, cooks, freeNight } from "./viewing.js";
+import { settle, week as viewing, pickFor, themes, cooks, freeNight } from "./viewing.js";
 import { signedIn, startSignIn, finishSignIn, access, forget } from "./trakt-auth.js";
 import { VERSION } from "./config.js";
 
@@ -49,13 +49,17 @@ const tvOn = d => tvMine() ? onDay(tv.eps || [], d, id => !!get("tvhide/" + id))
 async function telly(force) {
   if (!tvUser() || !tvIn() || tvBusy || navigator.onLine === false) return;
   const id = tvId(), mine = tv.id === id, added = tvAdded(), fresh = mine && !tv.fault && (tv.v !== TV_V || added.some(a => !tv.shows?.some(s => s.id === a.id)) || tv.lists?.some(l => useList(l.id, l.name) !== (l.count != null))), age = Date.now() - (mine && tv.tried || 0);
-  if (!force && mine && age < (fresh ? 3e4 : tv.fault ? 10 * 6e4 : tv.day === today() ? 6 * 36e5 : 0)) return;
+  if (!force && mine && age < (fresh ? 3e4 : tv.fault || tv.missed?.length ? 10 * 6e4 : tv.day === today() ? 6 * 36e5 : 0)) return;
   tvBusy = true;
-  try { tv = { id, v: TV_V, day: today(), tried: Date.now(), ...await fetchTelly({ key: tvKey(), token: stale => access(tvKey(), stale), added, useList }, today()) }; }
+  try {
+    const got = await fetchTelly({ key: tvKey(), token: stale => access(tvKey(), stale), added, useList }, today());
+    if (got.missed.length && mine) got.picks.push(...(tv.picks || []).filter(p => !got.picks.some(q => q.key === p.key)));   // half an answer doesn't mean the rest has gone
+    tv = { id, v: TV_V, day: today(), tried: Date.now(), ...got };
+  }
   catch (e) { tv = { ...(mine ? tv : { id }), tried: Date.now(), fault: e.code || "trouble" }; }
   tvBusy = false;
   try { localStorage.setItem(TV, JSON.stringify(tv)); } catch {}
-  draw(); if (tvId() !== id) telly();
+  draw(); if (tvId() !== id) telly(); else settleViewing();
 }
 const count = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const tvState = () => !tvMine() || (tvBusy && !tv.shows) ? "Asking Trakt…" : tv.fault ? { blocked: "Trakt didn't answer. Check that the app on Trakt lists this address under JavaScript origins.", badkey: "Trakt doesn't accept that ID. Check that all of it was copied.", signin: "Trakt wants you to sign in again.", busy: "Trakt is busy. It'll try again in a bit." }[tv.fault] || "Trakt isn't answering properly. It'll try again in a bit."
@@ -63,6 +67,15 @@ const tvState = () => !tvMine() || (tvBusy && !tv.shows) ? "Asking Trakt…" : t
 const pool = () => tvMine() ? (tv.picks || []).filter(p => !get("tvhide/" + p.id) || p.kind === "film") : [];
 const night = d => { const k = shift(d)?.kind; return { late: k === "late", free: freeNight(d, k, events(d).some(e => e.bank)), themes: [...themes(d), ...(events(d).some(e => e.emoji === "💛") ? ["romance"] : [])] }; };
 const watchWeek = start => viewing(weekDays(start).map(d => ({ d, night: night(d), saved: get("view/" + d) })), pool());
+
+const slim = p => ({ key: p.key, kind: p.kind, id: p.id, title: p.title, ...(p.ep ? { ep: p.ep } : {}), ...(p.mins ? { mins: p.mins } : {}) });
+// Write down the picks for both weeks, once both phones' news is in, so nothing shuffles by itself.
+function settleViewing() {
+  if (store.status !== "ok" || !tvMine() || tvBusy || !pool().length) return;
+  const whole = !tv.fault && !(tv.missed || []).some(m => m !== "some new episodes"), put = {};
+  for (const w of [0, 1]) for (const [d, p] of settle(weekDays(weekStart(w)).map(d => ({ d, night: night(d), saved: get("view/" + d), t: store.shared["view/" + d]?.t || 0 })), pool(), today(), { wanted: book().household?.telly?.wanted, whole, gone: p => p.kind !== "film" && !!get("tvhide/" + p.id) })) put["view/" + d] = slim(p);
+  if (Object.keys(put).length) set(put);
+}
 
 /* ---------- whose turn to cook ---------- */
 const crew = () => book().household?.cooks;   // [the one without shifts, the one with]
@@ -310,7 +323,7 @@ const actions = {
     let p = pickFor(d, night(d), can.filter(x => !skip.includes(x.key)), new Set(others), Math.random), seen = skip;
     if (!p) { p = pickFor(d, night(d), can, new Set(others), Math.random); seen = [now?.key]; }   // been through the lot, so start again
     if (!p) return toast("There's nothing else to suggest yet");
-    set({ ["view/" + d]: { key: p.key, kind: p.kind, id: p.id, title: p.title, ...(p.ep ? { ep: p.ep } : {}), ...(p.mins ? { mins: p.mins } : {}), skip: seen } });
+    set({ ["view/" + d]: { ...slim(p), skip: seen } });
   },
   lock: b => { const k = "plan/" + b.dataset.d, p = get(k); set({ [k]: { ...p, lock: !p.lock } }); },
   choose: b => { sheet.close(); change({ ["plan/" + b.dataset.d]: planned(b.dataset.id, b.dataset.d) }, `${dayName(b.dataset.d)} sorted, and locked`); },
@@ -403,7 +416,7 @@ if (q.has("state") && (q.has("code") || q.has("error"))) {
   history.replaceState(null, "", location.pathname + "#settings");
   finishSignIn(q).then(r => { ui.tvsaid = r === "ok" ? "" : { refused: "Trakt says that was cancelled. Try again when you're ready.", lost: "That sign-in went stale. Try again.", signin: "Trakt turned that sign-in down. Try again.", blocked: "Trakt didn't answer this app. Check that the app on Trakt lists https://jesterlemon.github.io under JavaScript origins, then try again." }[r] || "Trakt had a wobble. Try again in a minute."; draw(true); if (r === "ok") telly(true); });
 }
-store.listeners.add(() => { draw(); telly(); });
+store.listeners.add(() => { draw(); telly(); settleViewing(); });
 draw(true);
 if (store.key) begin();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

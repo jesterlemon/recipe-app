@@ -161,3 +161,16 @@ test("viewing: both phones agree, no repeats, short films on lates, Christmas fi
   assert.ok(late.every(p => p.mins <= 110)); assert.ok(films(free) > films(late) * 2); assert.ok(free.filter(p => p.key.includes("xmas")).length < 25); assert.ok(xmas.filter(p => p.key.includes("xmas")).length > 80);
   assert.equal(week([{ ...days[0], saved: { key: "film3", kind: "film" } }], pool).get(days[0].d).title, "film3"); assert.equal(week(days, []).get(days[0].d), null);
 });
+
+test("viewing: picks are written down, put back when asked, and only replaced when turned down", async () => {
+  const { settle } = await import("../js/viewing.js");
+  const P = (kind, t) => ({ key: kind + t, kind, title: t, mins: 90, genres: [] }), pool = ["Mayday", "B", "C", "D", "E"].map(t => P("going", t)).concat(["Oliver!", "Babe", "X"].map(t => P("film", t)));
+  const nights = saved => [...Array(7)].map((_, i) => ({ d: "2026-12-" + (24 + i), night: {}, saved: saved?.["2026-12-" + (24 + i)], t: 5 })), now = "2026-12-26";
+  const wanted = { at: 10, days: { "2026-12-26": "Mayday", "2026-12-27": "Oliver", "2026-12-24": "X" } };
+  const got = Object.fromEntries(settle(nights({ "2026-12-26": P("going", "B"), "2026-12-28": P("film", "Babe") }), pool, now, { wanted, whole: true }));
+  assert.equal(got["2026-12-26"].title, "Mayday"); assert.equal(got["2026-12-27"].title, "Oliver!"); assert.deepEqual(Object.keys(got).sort(), ["2026-12-26", "2026-12-27", "2026-12-29", "2026-12-30"]);
+  const all = Object.fromEntries(nights().map(n => [n.d, P("film", "Gone")])), late = settle(nights(all), pool, now, { gone: p => p.title === "Gone" }).map(([d]) => d);
+  assert.deepEqual(late, ["2026-12-26", "2026-12-27", "2026-12-28", "2026-12-29", "2026-12-30"]);   // turned down since
+  assert.deepEqual(settle(nights(all), pool, now, { whole: true }), []); assert.deepEqual(settle(nights(), [], now, { whole: true }), []);
+  assert.ok(!settle(nights(), pool, now, { wanted: { at: 10, days: { "2026-12-27": "Nope" } } }).some(([d]) => d === "2026-12-27"));
+});

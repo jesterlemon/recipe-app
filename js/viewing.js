@@ -33,6 +33,22 @@ export function week(days, pool) {
   }));
 }
 
+// What to write down so the nights stay put. nights: [{ d, night, saved, t }], t being when it was saved. pool: everything on offer.
+// wanted: { at, days: { date: title } } puts particular things back, over anything saved before `at`. whole: Trakt gave us everything it was asked for.
+// gone: picks they've since said no to. Being missing from the pool isn't enough to lose a night: Trakt leaves things out.
+export function settle(nights, pool, now, { wanted, whole, gone = () => false } = {}) {
+  const plain = t => String(t).toLowerCase().replace(/[^a-z0-9]/g, ""), put = new Map(), waiting = new Set();
+  if (!pool.length) return [];
+  for (const { d, saved, t } of nights) {
+    const title = wanted?.days?.[d]; if (!title || d < now || (saved && t >= wanted.at)) continue;
+    const p = pool.find(p => plain(p.title) === plain(title));
+    if (p) put.set(d, p); else if (!whole) waiting.add(d);
+  }
+  const days = nights.map(n => ({ ...n, saved: put.get(n.d) || (n.saved && !gone(n.saved) ? n.saved : null) }));
+  const out = week(days, pool);
+  return days.filter(n => n.d >= now && !waiting.has(n.d) && (put.has(n.d) || !n.saved) && out.get(n.d)).map(n => [n.d, out.get(n.d)]);
+}
+
 /* ---------- whose turn it is to cook ---------- */
 // cooks: [a, b], where b works the shifts. days: [{ d, shift: late|early|mid|off|undefined, out, saved: 0|1, not: 0|1 }] in order.
 // a cooks when b is on a late, b cooks when b finishes early (unless b has already done more), and the other nights even things up.
