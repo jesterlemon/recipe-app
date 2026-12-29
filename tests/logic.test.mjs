@@ -114,7 +114,7 @@ test("telly: signed in, everything on Trakt counts, and nothing already seen is 
   assert.deepEqual(on("2026-12-31"), ["LATE|S1 E1–3|"]); assert.equal(on("2026-12-28")[0].slice(0, 12), "WEEKLY|S2 E4"); assert.equal(on("2027-01-04").length, 1);
   delete site["/users/me/lists"]; assert.deepEqual((await fetchTelly(opts, "2026-12-28", get)).missed, ["your lists"]);
   for (const [status, code] of [[401, "signin"], [403, "badkey"], [429, "busy"]]) await assert.rejects(fetchTelly(opts, "2026-12-28", async () => ({ ok: false, status }), async () => {}), e => e.code === code);
-  await assert.rejects(fetchTelly(opts, "2026-12-28", async () => { throw new TypeError(); }), e => e.code === "blocked");
+  await assert.rejects(fetchTelly(opts, "2026-12-28", async () => { throw new TypeError(); }, async () => {}), e => e.code === "blocked");
 });
 test("telly: spots a rewatch of something already finished", async () => {
   const { again, fetchTelly } = await import("../js/telly.js");
@@ -129,9 +129,12 @@ test("telly: spots a rewatch of something already finished", async () => {
   assert.equal(at(P([[n2, n2], [n, n]])), null);                  // ticked off out of order
   assert.equal(at(P([[o, o]], "2026-12-28T00:00:00Z")), "S1 E1"); // started over on Trakt
   assert.equal(at(P([])), null); assert.equal(at(null), null);
-  const show = { title: "Old", status: "ended", ids: { slug: "old", trakt: 5 } }, site = { "/sync/watched/shows": [{ show, last_watched_at: n2 + "T20:00:00Z" }], "/shows/5/progress/watched": P([[n, n2, o, o]]) };
+  const show = { title: "Old", status: "ended", ids: { slug: "old", trakt: 5 } }, site = { "/sync/watched/shows": [{ show, last_watched_at: n2 + "T20:00:00Z", ...P([[n, n2, o, o]]) }] };
   const { picks, missed } = await fetchTelly({ key: "k" }, "2026-12-29", async u => ({ ok: true, status: 200, json: async () => site[new URL(u).pathname] || [] }));
   assert.deepEqual(picks.map(p => [p.key, p.ep, p.again]), [["s:old", "S1 E3", true]]); assert.deepEqual(missed, []);
+  // Trakt going quiet after the first answer loses only what it was asked next
+  const flaky = await fetchTelly({ key: "k", added: [{ id: "x", title: "X" }] }, "2026-12-29", async u => { if (/progress|next_episode/.test(u)) throw new TypeError(); return { ok: true, status: 200, json: async () => site[new URL(u).pathname] || [] }; }, async () => {});
+  assert.equal(flaky.seen, 1); assert.deepEqual(flaky.missed, ["where you're up to", "what you're rewatching", "some new episodes"]);
 });
 test("cooking turns: lates go to one, earlies to the other, and it evens out", async () => {
   const { cooks } = await import("../js/viewing.js");

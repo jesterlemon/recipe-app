@@ -23,7 +23,8 @@ export function onDay(eps, d, hidden = () => false) {
 // token: async stale => access token (stale: one that was just turned down). Left out, only searching works.
 const asker = (key, get, wait, token) => async (path, tries = 4, stale) => {
   const at = token ? await token(stale) : null;
-  let res; try { res = await get(API + path, { headers: { "Content-Type": "application/json", "trakt-api-version": "2", "trakt-api-key": key, ...(at ? { Authorization: "Bearer " + at } : {}) } }); } catch { throw oops("blocked"); }
+  let res; try { res = await get(API + path, { headers: { "Content-Type": "application/json", "trakt-api-version": "2", "trakt-api-key": key, ...(at ? { Authorization: "Bearer " + at } : {}) } }); }
+  catch { if (tries < 3) throw oops("blocked"); await wait(tries > 3 ? 2000 : 10000); return asker(key, get, wait, token)(path, tries - 1, stale); }   // a refusal for asking too fast can look like no answer at all
   if (res.status === 204) return null;
   if (res.ok) return res.json();
   if (res.status === 429 && tries > 1) { await wait(15000); return asker(key, get, wait, token)(path, tries - 1); }
@@ -51,22 +52,23 @@ async function pages(ask, path, id) {
 }
 
 // Part-way through watching something again? Trakt still calls it finished, but keeps when each episode was last seen: the next one was seen
-// longer ago than the one just watched. Gives that next episode, or null. p: a show's watched progress.
+// longer ago than the one just watched. Gives that next episode, or null. p: { reset_at, seasons: [{ number, episodes: [{ number, last_watched_at }] }] }, with or without the unseen ones.
 export function again(p) {
-  const eps = (p?.seasons || []).filter(s => s.number > 0).flatMap(s => (s.episodes || []).map(e => ({ season: s.number, number: e.number, t: e.completed && Date.parse(e.last_watched_at) || 0 }))).sort((a, b) => a.season - b.season || a.number - b.number);
+  const eps = (p?.seasons || []).filter(s => s.number > 0).flatMap(s => (s.episodes || []).map(e => ({ season: s.number, number: e.number, t: e.completed !== false && Date.parse(e.last_watched_at) || 0 }))).sort((a, b) => a.season - b.season || a.number - b.number);
   const newest = Math.max(0, ...eps.map(e => e.t)), i = eps.findLastIndex(e => e.t === newest), next = eps[i + 1];
   if (!newest) return null;
   if (Date.parse(p.reset_at) > newest) return eps[0];   // told Trakt they're starting over, but not begun yet
-  if (!next?.t || newest - next.t < 7 * 864e5) return null;   // the end, somewhere new, or episodes ticked off out of order
+  if (!next?.t || (next.season === eps[i].season && next.number !== eps[i].number + 1) || newest - next.t < 7 * 864e5) return null;   // the end, somewhere new, or episodes ticked off out of order
   return i === 0 || eps[i].number === 1 || eps[i - 1].t > next.t ? next : null;   // one old episode on its own is filling a gap
 }
 
 // added: shows put in by hand. useList: (slug, name) => whether that personal list counts for suggestions.
 export async function fetchTelly({ key, token, added = [], useList = () => false }, today, get = fetch, wait = sleep) {
   const ask = asker(key, get, wait, token), missed = [];
-  const soft = async (what, f, none) => { try { return await f(); } catch (e) { if (["signin", "badkey", "blocked", "busy"].includes(e.code)) throw e; missed.push(what); return none; } };
+  const soft = async (what, f, none) => { try { return await f(); } catch (e) { if (["signin", "badkey"].includes(e.code)) throw e; if (!missed.includes(what)) missed.push(what); return none; } };
   const showId = r => r.show?.ids?.trakt, any = r => r.movie ? "m" + r.movie.ids?.trakt : r.show && r.type !== "season" && r.type !== "episode" ? "s" + r.show.ids?.trakt : null;
 
+  // If this first one works then Trakt is there and we're allowed in, so nothing after it may spoil the rest.
   const watched = await pages(ask, "/sync/watched/shows?extended=full", showId);
   const upNext = await soft("where you're up to", () => pages(ask, "/sync/progress/up_next?extended=full", showId), []);
   const films = await soft("films you've seen", async () => new Set(Object.keys(await ask("/sync/watched/movies?extended=min") || {})), new Set());
@@ -81,10 +83,10 @@ export async function fetchTelly({ key, token, added = [], useList = () => false
     const ago = daysAgo(p.last_watched_at), id = slugOf(show);
     begun.set(show.ids.trakt, { key: "s:" + id, kind: "going", id, title: show.title, ep: `S${e.season} E${e.number}`, w: ago < 31 ? 4 : ago < 92 ? 2 : ago < 183 ? 1 : .4, ago });
   }
-  await soft("what you're rewatching", () => each(watched.filter(r => daysAgo(r.last_watched_at) < 183), async ({ show, last_watched_at }) => {
-    const e = again(await ask(`/shows/${show.ids.trakt}/progress/watched?hidden=false&specials=false&count_specials=false`)), ago = daysAgo(last_watched_at), id = slugOf(show);
-    if (e) begun.set(show.ids.trakt, { key: "s:" + id, kind: "going", again: true, id, title: show.title, ep: `S${e.season} E${e.number}`, w: ago < 31 ? 4 : ago < 92 ? 2 : 1, ago });
-  }));
+  await soft("what you're rewatching", async () => (await pages(ask, "/sync/watched/shows?extended=progress", showId)).forEach(r => {
+    const { show } = r, e = again(r), ago = daysAgo(r.last_watched_at), id = slugOf(show);   // all shows in one go: asking about each got us turned away
+    if (e && ago < 183) begun.set(show.ids.trakt, { key: "s:" + id, kind: "going", again: true, id, title: show.title, ep: `S${e.season} E${e.number}`, w: ago < 31 ? 4 : ago < 92 ? 2 : 1, ago });
+  }), null);
   const keep = ({ ago, ...p }) => { if (!picks.has(p.key)) picks.set(p.key, p); };
   begun.forEach(p => { if (p.ago <= 365 || added.some(a => a.id === p.id)) keep(p); });
   const seen = new Set(watched.map(showId)), genres = x => (x.genres || []).filter(g => ["holiday", "horror", "romance"].includes(g));
@@ -99,12 +101,12 @@ export async function fetchTelly({ key, token, added = [], useList = () => false
   const shows = new Map(added.map(a => [a.id, { ...a, added: true }]));
   for (const { show } of watched) if (!OVER.includes(show.status)) shows.set(slugOf(show), { id: slugOf(show), title: show.title });
   const over = new Set(watched.filter(r => OVER.includes(r.show.status)).map(r => slugOf(r.show))), eps = [], to = addDays(today, 14);
-  await each([...shows.values()].filter(s => !over.has(s.id)), async s => {
+  await soft("some new episodes", () => each([...shows.values()].filter(s => !over.has(s.id)), async s => {
     const next = await ask(`/shows/${s.id}/next_episode?extended=full`);
     if (!next?.first_aired || iso(new Date(next.first_aired)) > to) return;
     const season = await ask(`/shows/${s.id}/seasons/${next.season}?extended=full`) || [];
     eps.push(...airing(s, season.length ? season : [next], addDays(today, -7), to));
-  });
+  }), null);
   for (const p of picks.values()) if (p.kind === "going" && !shows.has(p.id)) shows.set(p.id, { id: p.id, title: p.title });   // finished for good, but not by you
   return { eps, shows: [...shows.values()], picks: [...picks.values()], lists: lists.map(({ id, name, count }) => ({ id, name, count })), seen: watched.length, missed };
 }

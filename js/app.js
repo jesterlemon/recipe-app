@@ -41,7 +41,7 @@ const shortDate = d => fromIso(d).toLocaleDateString("en-GB", { day: "numeric", 
 /* ---------- telly ---------- */
 const TV = "tea.telly";
 let tv = (() => { try { return JSON.parse(localStorage.getItem(TV)) || {}; } catch { return {}; } })(), tvBusy = false;
-const tvUser = () => book().household?.telly?.user, tvKey = () => get("tv/key") || "", tvIn = () => !!tvKey() && signedIn(tvKey()), tvId = () => `5/${tvKey()}`, tvMine = () => tvIn() && tv.id === tvId();
+const tvUser = () => book().household?.telly?.user, tvKey = () => get("tv/key") || "", tvIn = () => !!tvKey() && signedIn(tvKey()), tvId = () => `6/${tvKey()}`, tvMine = () => tvIn() && tv.id === tvId();
 const tvAdded = () => all("tvadd/").map(([id, v]) => ({ id, title: v.title }));
 const plain = t => String(t).toLowerCase().replace(/[^a-z0-9]/g, "");
 const useList = (id, name) => get("tvlist/" + id) ?? (book().household?.telly?.lists || []).some(n => plain(n) === plain(name));
