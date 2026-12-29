@@ -39,7 +39,7 @@ const dayName = d => fromIso(d).toLocaleDateString("en-GB", { weekday: "long" })
 const shortDate = d => fromIso(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
 /* ---------- telly ---------- */
-const TV = "tea.telly";
+const TV = "tea.telly", TV_V = 7;   // TV_V goes up when what's fetched changes: phones then ask again, still showing what they had
 let tv = (() => { try { return JSON.parse(localStorage.getItem(TV)) || {}; } catch { return {}; } })(), tvBusy = false;
 const tvUser = () => book().household?.telly?.user, tvKey = () => get("tv/key") || "", tvIn = () => !!tvKey() && signedIn(tvKey()), tvId = () => `6/${tvKey()}`, tvMine = () => tvIn() && tv.id === tvId();
 const tvAdded = () => all("tvadd/").map(([id, v]) => ({ id, title: v.title }));
@@ -48,10 +48,10 @@ const useList = (id, name) => get("tvlist/" + id) ?? (book().household?.telly?.l
 const tvOn = d => tvMine() ? onDay(tv.eps || [], d, id => !!get("tvhide/" + id)) : [];
 async function telly(force) {
   if (!tvUser() || !tvIn() || tvBusy || navigator.onLine === false) return;
-  const id = tvId(), mine = tv.id === id, added = tvAdded(), fresh = mine && !tv.fault && (added.some(a => !tv.shows?.some(s => s.id === a.id)) || tv.lists?.some(l => useList(l.id, l.name) !== (l.count != null))), age = Date.now() - (mine && tv.tried || 0);
+  const id = tvId(), mine = tv.id === id, added = tvAdded(), fresh = mine && !tv.fault && (tv.v !== TV_V || added.some(a => !tv.shows?.some(s => s.id === a.id)) || tv.lists?.some(l => useList(l.id, l.name) !== (l.count != null))), age = Date.now() - (mine && tv.tried || 0);
   if (!force && mine && age < (fresh ? 3e4 : tv.fault ? 10 * 6e4 : tv.day === today() ? 6 * 36e5 : 0)) return;
   tvBusy = true;
-  try { tv = { id, day: today(), tried: Date.now(), ...await fetchTelly({ key: tvKey(), token: stale => access(tvKey(), stale), added, useList }, today()) }; }
+  try { tv = { id, v: TV_V, day: today(), tried: Date.now(), ...await fetchTelly({ key: tvKey(), token: stale => access(tvKey(), stale), added, useList }, today()) }; }
   catch (e) { tv = { ...(mine ? tv : { id }), tried: Date.now(), fault: e.code || "trouble" }; }
   tvBusy = false;
   try { localStorage.setItem(TV, JSON.stringify(tv)); } catch {}

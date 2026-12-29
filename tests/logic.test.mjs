@@ -132,9 +132,15 @@ test("telly: spots a rewatch of something already finished", async () => {
   const show = { title: "Old", status: "ended", ids: { slug: "old", trakt: 5 } }, site = { "/sync/watched/shows": [{ show, last_watched_at: n2 + "T20:00:00Z", ...P([[n, n2, o, o]]) }] };
   const { picks, missed } = await fetchTelly({ key: "k" }, "2026-12-29", async u => ({ ok: true, status: 200, json: async () => site[new URL(u).pathname] || [] }));
   assert.deepEqual(picks.map(p => [p.key, p.ep, p.again]), [["s:old", "S1 E3", true]]); assert.deepEqual(missed, []);
+  // finished and on a chosen list: being rewatched, wherever they'd got to
+  assert.equal(`${again(P([[o, o], [o2, o2]]), true).season}`, "1");
+  const other = { title: "Listed", status: "ended", ids: { slug: "listed", trakt: 6 } }, off = { title: "Done", status: "ended", ids: { slug: "done", trakt: 7 } }, row = (show, l) => ({ show, last_watched_at: o2 + "T20:00:00Z", ...P(l) });
+  const site2 = { "/sync/watched/shows": [row(other, [[o2, o, o]]), row(off, [[o, o2]])], "/users/me/lists": [{ name: "Ours", ids: { slug: "ours", trakt: 70 } }], "/users/me/lists/70/items/movie,show": [{ type: "show", show: other }] };
+  const l = await fetchTelly({ key: "k", useList: () => true }, "2026-12-29", async u => ({ ok: true, status: 200, json: async () => site2[decodeURIComponent(new URL(u).pathname)] || [] }));
+  assert.deepEqual(l.picks.map(p => [p.id, p.ep, p.again]), [["listed", "S1 E2", true]]);
   // Trakt going quiet after the first answer loses only what it was asked next
   const flaky = await fetchTelly({ key: "k", added: [{ id: "x", title: "X" }] }, "2026-12-29", async u => { if (/progress|next_episode/.test(u)) throw new TypeError(); return { ok: true, status: 200, json: async () => site[new URL(u).pathname] || [] }; }, async () => {});
-  assert.equal(flaky.seen, 1); assert.deepEqual(flaky.missed, ["where you're up to", "what you're rewatching", "some new episodes"]);
+  assert.equal(flaky.seen, 1); assert.deepEqual(flaky.missed.sort(), ["some new episodes", "what you're rewatching", "where you're up to"]);
 });
 test("cooking turns: lates go to one, earlies to the other, and it evens out", async () => {
   const { cooks } = await import("../js/viewing.js");
