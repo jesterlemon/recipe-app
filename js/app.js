@@ -104,7 +104,7 @@ const shiftLine = (d, r, past) => { const s = shift(d); return s ? `<small class
 const length = m => m ? (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m} min`) : "";
 function nightRow(d, r, past, turn, w) {
   const cook = r && turn != null ? past ? `<span class="chip">🧑‍🍳 ${esc(crew()[turn])}</span>` : `<button class="chip" data-do="cook" data-d="${d}" aria-label="${esc(crew()[turn])} cooks on ${dayName(d)}. Swap">🧑‍🍳 ${esc(crew()[turn])}</button>` : "";
-  const see = w && !past ? `<span class="see">🍿 <b>${esc(w.title)}</b> <small>${esc([w.kind === "going" ? w.ep + (w.again ? ", rewatch" : "") : w.kind === "film" ? "film" : "new show", w.kind === "film" ? length(w.mins) : ""].filter(Boolean).join(", "))}</small></span><button class="dice" data-do="reroll" data-d="${d}" aria-label="Suggest something else for ${dayName(d)}">🎲</button>` : "";
+  const see = w && !past ? `<span class="see">🍿 <b>${esc(w.title)}</b> <small>${esc([w.kind === "going" ? w.ep + (w.again ? ", rewatch" : "") : w.kind === "film" ? "film" : "new show", w.kind === "film" ? length(w.mins) : ""].filter(Boolean).join(", "))}</small></span>${tvMine() ? `<button class="dice" data-do="reroll" data-d="${d}" aria-label="Suggest something else for ${dayName(d)}">🎲</button>` : ""}` : "";
   return cook || see ? `<div class="night">${cook}${see}</div>` : "";
 }
 // shopping trips for a week's dinners: from the weekend before, up to the last of them
@@ -187,7 +187,7 @@ const screens = {
     const start = weekStart(), days = weekDays(start), now = today(), pool = recipes().filter(isDinner), trips = [...(tripsOf(start) || []), ...(tripsOf(addDays(start, 7)) || [])];
     const got = days.map(d => recipe(get("plan/" + d)?.r)).filter(Boolean), avg = f => got.reduce((s, r) => s + r.nutrition[f], 0) / got.length;
     const wants = all(`want/${start}/`).filter(([id]) => recipe(id));
-    const watch = tvMine() ? watchWeek(start) : new Map(), turns = crew() ? cookDays(start) : new Map(), share = days.filter(d => recipe(get("plan/" + d)?.r)).map(d => turns.get(d));
+    const watch = tvMine() ? watchWeek(start) : new Map(weekDays(start).map(d => [d, get("view/" + d)])), turns = crew() ? cookDays(start) : new Map(), share = days.filter(d => recipe(get("plan/" + d)?.r)).map(d => turns.get(d));
     const soon = comingUp(now, dates()), treats = days.some(d => d >= now && events(d).some(e => e.treat)) && !recipes().some(r => isDinner(r) && isFav(r));
     return `${weekSwitch()}
       ${soon ? `<p class="note">${soon.emoji} <b>${esc(soon.name)}</b> is ${soon.days === 1 ? "tomorrow" : `in ${soon.days} days`}, on ${dayName(soon.date)} ${shortDate(soon.date)}.</p>` : ""}
