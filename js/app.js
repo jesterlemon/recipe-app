@@ -12,7 +12,7 @@ import { VERSION } from "./config.js";
 
 const $ = s => document.querySelector(s), view = $("#view"), sheet = $("#sheet");
 const today = () => iso(new Date());
-const ui = { week: 0, find: "", kind: "all", serves: {}, cooked: {}, extra: "" };
+const ui = { week: 0, find: "", kind: "all", serves: {}, pane: {}, cooked: {}, extra: "" };
 let undo = null, toastTimer = 0, lock = null, stale = false;
 
 /* ---------- the data, as the screens want it ---------- */
@@ -168,22 +168,25 @@ const screens = {
     if (!r) return store.book ? empty("🫥", "That recipe's gone", "It may have been removed.", '<a class="big" href="#recipes">All recipes</a>') : "";
     const serves = ui.serves[id] || people(), k = serves / r.serves, n = r.nutrition, done = ui.cooked[id] ||= new Set(), start = weekStart();
     const wanted = get(`want/${start}/${id}`), src = safeUrl(r.source?.url);
-    return `<section class="hero ${colour(r)}">${plate(r, "huge")}<h1>${esc(r.name)}</h1>
-        <p>${r.minutes} min${r.source?.by ? ` · from ${src ? `<a href="${esc(src)}" target="_blank" rel="noopener">${esc(r.source.by)}</a>` : esc(r.source.by)}` : ""}</p>
+    // One screen, three panes: what you need, what you do, and everything else.
+    const pane = ui.pane[id] || "ings";
+    return `<section class="rhead ${colour(r)}">${plate(r)}<div><h1>${esc(r.name)}</h1><p>${r.minutes} min · ${n.kcal} kcal${stars(id)}</p></div>
         <button class="fav" data-do="fav" data-id="${esc(id)}" aria-pressed="${isFav(r)}" aria-label="Favourite">${icon("heart")}</button></section>
+      <div class="switch panes" role="group" aria-label="Show">${[["ings", "Ingredients"], ["method", "Method"], ["more", "More"]].map(([p, t]) => `<button data-do="pane" data-id="${esc(id)}" data-p="${p}" aria-pressed="${pane === p}">${t}</button>`).join("")}</div>
       ${bad(r).map(a => `<p class="note bad">${esc(a.text)}</p>`).join("")}
+      ${pane === "ings" ? `<section class="block"><div class="row"><span>Serves</span>${stepper(serves, "serves", `data-id="${esc(id)}"`)}</div>
+        <ul class="ings">${r.ingredients.map(i => `<li><b>${i.size && i.amount != null ? `${amountText(i.amount * k, "")} × ${esc(i.size)} ${esc(i.unit)}` : esc(amountText(i.amount == null ? null : i.amount * k, i.unit))}</b><span>${esc(i.item)}${i.note ? `<small>, ${esc(i.note)}</small>` : ""}</span></li>`).join("")}</ul></section>`
+      : pane === "method" ? `<section class="block"><ol class="steps">${r.steps.map((s, i) => `<li><button data-do="step" data-id="${esc(id)}" data-n="${i}" aria-pressed="${done.has(i)}"><i>${done.has(i) ? icon("tick") : i + 1}</i><span>${esc(s)}</span></button></li>`).join("")}</ol>
+        ${(r.tips || []).map(t => `<p class="note">${esc(t)}</p>`).join("")}</section>`
+      : `<p class="small">${r.source?.by ? `From ${src ? `<a href="${esc(src)}" target="_blank" rel="noopener">${esc(r.source.by)}</a>` : esc(r.source.by)}` : ""}</p>
       ${r.amountsNote ? `<p class="note">${esc(r.amountsNote)}</p>` : ""}
       ${rateBlock(id)}
-      <section class="block"><div class="row"><h2>Ingredients</h2><span class="row gap">Serves ${stepper(serves, "serves", `data-id="${esc(id)}"`)}</span></div>
-        <ul class="ings">${r.ingredients.map(i => `<li><b>${i.size && i.amount != null ? `${amountText(i.amount * k, "")} × ${esc(i.size)} ${esc(i.unit)}` : esc(amountText(i.amount == null ? null : i.amount * k, i.unit))}</b><span>${esc(i.item)}${i.note ? `<small>, ${esc(i.note)}</small>` : ""}</span></li>`).join("")}</ul></section>
-      <section class="block"><h2>Method</h2><ol class="steps">${r.steps.map((s, i) => `<li><button data-do="step" data-id="${esc(id)}" data-n="${i}" aria-pressed="${done.has(i)}"><i>${done.has(i) ? icon("tick") : i + 1}</i><span>${esc(s)}</span></button></li>`).join("")}</ol>
-        ${(r.tips || []).map(t => `<p class="note">${esc(t)}</p>`).join("")}</section>
       <section class="block"><h2>Roughly, per person</h2><dl class="facts">${[["Energy", n.kcal + " kcal"], ["Protein", n.protein + "g"], ["Carbs", n.carbs + "g"], ["Fat", n.fat + "g"], ["Fibre", n.fibre + "g"], ["Salt", n.salt + "g"], ["Fruit and veg", `${n.veg} of 5`]].map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join("")}</dl><p class="small">Estimates, not lab results.</p></section>
       <section class="block actions">
         <button class="big" data-do="pickday" data-id="${esc(id)}">Put it on a day</button>
         <button class="big plain" data-do="want" data-id="${esc(id)}" aria-pressed="${!!wanted}">${wanted ? "On the shopping list" : "Just add to shopping"}</button>
         <label class="toggle"><span>Use when picking dinners</span><input type="checkbox" data-change="dinner" data-id="${esc(id)}" ${isDinner(r) ? "checked" : ""}></label>
-        <button class="quiet" data-do="hide" data-id="${esc(id)}">${icon("bin")} Remove this recipe</button></section>`;
+        <button class="quiet" data-do="hide" data-id="${esc(id)}">${icon("bin")} Remove this recipe</button></section>`}`;
   },
 
   plan() {
@@ -310,6 +313,7 @@ const actions = {
   close: () => sheet.close(), undo: () => { undo?.(); undo = null; $("#toast").classList.remove("on"); },
   week: b => { ui.week = +b.dataset.n; draw(); }, kind: b => { ui.kind = b.dataset.k; draw(); },
   serves: b => { const id = b.dataset.id; ui.serves[id] = Math.max(1, Math.min(12, (ui.serves[id] || people()) + +b.dataset.by)); draw(); },
+  pane: b => { ui.pane[b.dataset.id] = b.dataset.p; draw(); scrollTo(0, 0); },
   step: b => { const s = ui.cooked[b.dataset.id], n = +b.dataset.n; s.has(n) ? s.delete(n) : s.add(n); draw(); },
   rate: b => { const k = `rate/${b.dataset.id}/${me()}`, n = +b.dataset.n; set({ [k]: get(k) === n ? null : n }); },
   fav: b => { const k = "fav/" + b.dataset.id; set({ [k]: get(k) ? null : true }); },
