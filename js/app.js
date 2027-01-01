@@ -159,7 +159,7 @@ const screens = {
     // Tried: anything either of them has rated, best first.
     if (ui.kind === "tried") shown.sort((a, b) => score(b.id) - score(a.id) || a.name.localeCompare(b.name));
     return `<input class="find" type="search" id="find" placeholder="Search by name or ingredient" aria-label="Search recipes" value="${esc(ui.find)}">
-      <div class="chips" role="group" aria-label="Show">${[["all", "All"], ["dinner", "Dinners"], ["other", "Snacks and bits"], ["quick", "20 min or less"], ["fav", "Favourites"], ["tried", "Tried ★"]].map(([k, t]) => `<button data-do="kind" data-k="${k}" aria-pressed="${ui.kind === k}">${t}</button>`).join("")}</div>
+      <div class="chips" role="group" aria-label="Show">${[["all", "All"], ["tried", "Tried ★"], ["dinner", "Dinners"], ["other", "Snacks and bits"], ["quick", "20 min or less"], ["fav", "Favourites"]].map(([k, t]) => `<button data-do="kind" data-k="${k}" aria-pressed="${ui.kind === k}">${t}</button>`).join("")}</div>
       <div class="cards">${shown.map(r => `<a class="card" href="#recipe/${esc(r.id)}">${plate(r)}<span><b>${esc(r.name)}</b><small>${r.minutes} min · ${r.nutrition.kcal} kcal each${stars(r.id)}${isFav(r) ? " · ♥" : ""}</small>${warn(r)}</span></a>`).join("") || `<p class="none">${ui.kind === "tried" && !q ? "Nothing rated yet. Give a recipe some stars and it lands here." : "Nothing matches that."}</p>`}</div>`;
   },
 
