@@ -98,6 +98,14 @@ const ICON = {
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 const COLOURS = ["blue", "pink", "yellow", "mint", "orange", "lilac"];
 const colour = r => COLOURS[[...r.id].reduce((s, c) => (s * 31 + c.charCodeAt(0)) >>> 0, 7) % COLOURS.length];
+// SuperCook-style grades, 1 to 3: clocks for time, coins for cost, chef's hats for skill.
+const ART = {
+  clock: '<circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l2.5 1.5"/>',
+  coin: '<circle cx="8" cy="8" r="6.5"/><path d="M10.3 5.6C9.6 4.4 6.8 4.4 6.8 6.4V11H10.5M5.5 8.3h3.6"/>',
+  hat: '<path d="M4.5 14V9.5C1.2 8.7 2 3.8 5.3 4.6C6 1.4 10 1.4 10.7 4.6C14 3.8 14.8 8.7 11.5 9.5V14Z"/>'
+};
+const grade = (art, n, label) => n ? `<span class="grade ${art}" role="img" aria-label="${label} ${n} of 3">${`<svg viewBox="0 0 16 16" aria-hidden="true">${ART[art]}</svg>`.repeat(n)}</span>` : "";
+const grades = r => `<span class="grades">${grade("clock", r.minutes <= 30 ? 1 : r.minutes <= 90 ? 2 : 3, "Time")}${grade("coin", r.cost, "Cost")}${grade("hat", r.skill, "Difficulty")}</span>`;
 const plate = (r, cls = "") => `<span class="plate ${colour(r)} ${cls}" aria-hidden="true"><i>${esc(r.emoji || "🍽️")}</i></span>`;
 const warn = r => bad(r).map(a => `<span class="tag warn">${esc(a.label)}</span>`).join("");
 const shiftLine = (d, r, past) => { const s = shift(d); return s ? `<small class="shift ${s.kind}">${esc(s.text)}${!past && s.kind === "late" && r?.minutes > QUICK ? " · long recipe for a late one" : ""}</small>` : ""; };
@@ -160,7 +168,7 @@ const screens = {
     if (ui.kind === "tried") shown.sort((a, b) => score(b.id) - score(a.id) || a.name.localeCompare(b.name));
     return `<input class="find" type="search" id="find" placeholder="Search by name or ingredient" aria-label="Search recipes" value="${esc(ui.find)}">
       <div class="chips" role="group" aria-label="Show">${[["all", "All"], ["tried", "Tried ★"], ["dinner", "Dinners"], ["other", "Snacks and bits"], ["quick", "20 min or less"], ["fav", "Favourites"]].map(([k, t]) => `<button data-do="kind" data-k="${k}" aria-pressed="${ui.kind === k}">${t}</button>`).join("")}</div>
-      <div class="cards">${shown.map(r => `<a class="card" href="#recipe/${esc(r.id)}">${plate(r)}<span><b>${esc(r.name)}</b><small>${r.minutes} min · ${r.nutrition.kcal} kcal each${stars(r.id)}${isFav(r) ? " · ♥" : ""}</small>${warn(r)}</span></a>`).join("") || `<p class="none">${ui.kind === "tried" && !q ? "Nothing rated yet. Give a recipe some stars and it lands here." : "Nothing matches that."}</p>`}</div>`;
+      <div class="cards">${shown.map(r => `<a class="card" href="#recipe/${esc(r.id)}">${plate(r)}<span><b>${esc(r.name)}</b><small>${r.minutes} min · ${r.nutrition.kcal} kcal each${stars(r.id)}${isFav(r) ? " · ♥" : ""}</small>${grades(r)}${warn(r)}</span></a>`).join("") || `<p class="none">${ui.kind === "tried" && !q ? "Nothing rated yet. Give a recipe some stars and it lands here." : "Nothing matches that."}</p>`}</div>`;
   },
 
   recipe(id) {
@@ -170,7 +178,7 @@ const screens = {
     const wanted = get(`want/${start}/${id}`), src = safeUrl(r.source?.url);
     // One screen, three panes: what you need, what you do, and everything else.
     const pane = ui.pane[id] || "ings";
-    return `<section class="rhead ${colour(r)}">${plate(r)}<div><h1>${esc(r.name)}</h1><p>${r.minutes} min · ${n.kcal} kcal${stars(id)}</p></div>
+    return `<section class="rhead ${colour(r)}">${plate(r)}<div><h1>${esc(r.name)}</h1><p>${r.minutes} min · ${n.kcal} kcal${stars(id)}</p>${grades(r)}</div>
         <button class="fav" data-do="fav" data-id="${esc(id)}" aria-pressed="${isFav(r)}" aria-label="Favourite">${icon("heart")}</button></section>
       <div class="switch panes" role="group" aria-label="Show">${[["ings", "Ingredients"], ["method", "Method"], ["more", "More"]].map(([p, t]) => `<button data-do="pane" data-id="${esc(id)}" data-p="${p}" aria-pressed="${pane === p}">${t}</button>`).join("")}</div>
       ${bad(r).map(a => `<p class="note bad">${esc(a.text)}</p>`).join("")}
