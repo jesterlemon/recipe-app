@@ -124,7 +124,8 @@ const shopWhen = d => shift(d)?.kind === "off" ? (fromIso(d).getDay() ? "Good da
 // Ratings: one each, stored as rate/<recipe>/<name>. Tapping your own score again clears it.
 const me = () => store.name || "Me";
 const ratings = id => all(`rate/${id}/`);
-const stars = id => { const all_ = ratings(id); return all_.length ? ` · ★ ${Math.round(all_.reduce((a, [, v]) => a + v, 0) / all_.length * 10) / 10}` : ""; };
+const score = id => { const all_ = ratings(id); return all_.length ? all_.reduce((a, [, v]) => a + v, 0) / all_.length : 0; };
+const stars = id => score(id) ? ` · ★ ${Math.round(score(id) * 10) / 10}` : "";
 function rateBlock(id) {
   const mine = get(`rate/${id}/${me()}`) || 0, others = ratings(id).filter(([who]) => who !== me());
   return `<section class="block"><h2>Your rating</h2><div class="stars" role="group" aria-label="Your rating">${[1, 2, 3, 4, 5].map(n => `<button data-do="rate" data-id="${esc(id)}" data-n="${n}" aria-pressed="${n <= mine}" aria-label="${n} out of 5">${n <= mine ? "★" : "☆"}</button>`).join("")}</div>${others.map(([who, v]) => `<p>${esc(who)}: <span aria-label="${v} out of 5">${"★".repeat(v)}${"☆".repeat(5 - v)}</span></p>`).join("")}</section>`;
@@ -154,10 +155,12 @@ const screens = {
     if (!store.book) return empty("🍳", "Fetching your recipes", "One moment.");
     if (!list.length) return empty("🍽️", "No recipes yet", "Send a link and it'll turn up here once Claude has checked it.", '<a class="big" href="#links">Send a link</a>');
     const shown = list.filter(r => (!q || [r.name, ...r.ingredients.map(i => i.item)].join(" ").toLowerCase().includes(q)) &&
-      (ui.kind === "all" || (ui.kind === "fav" ? isFav(r) : ui.kind === "dinner" ? isDinner(r) : ui.kind === "quick" ? r.minutes <= 20 : !isDinner(r))));
+      (ui.kind === "all" || (ui.kind === "tried" ? score(r.id) > 0 : ui.kind === "fav" ? isFav(r) : ui.kind === "dinner" ? isDinner(r) : ui.kind === "quick" ? r.minutes <= 20 : !isDinner(r))));
+    // Tried: anything either of them has rated, best first.
+    if (ui.kind === "tried") shown.sort((a, b) => score(b.id) - score(a.id) || a.name.localeCompare(b.name));
     return `<input class="find" type="search" id="find" placeholder="Search by name or ingredient" aria-label="Search recipes" value="${esc(ui.find)}">
-      <div class="chips" role="group" aria-label="Show">${[["all", "All"], ["dinner", "Dinners"], ["other", "Snacks and bits"], ["quick", "20 min or less"], ["fav", "Favourites"]].map(([k, t]) => `<button data-do="kind" data-k="${k}" aria-pressed="${ui.kind === k}">${t}</button>`).join("")}</div>
-      <div class="cards">${shown.map(r => `<a class="card" href="#recipe/${esc(r.id)}">${plate(r)}<span><b>${esc(r.name)}</b><small>${r.minutes} min · ${r.nutrition.kcal} kcal each${stars(r.id)}${isFav(r) ? " · ♥" : ""}</small>${warn(r)}</span></a>`).join("") || '<p class="none">Nothing matches that.</p>'}</div>`;
+      <div class="chips" role="group" aria-label="Show">${[["all", "All"], ["dinner", "Dinners"], ["other", "Snacks and bits"], ["quick", "20 min or less"], ["fav", "Favourites"], ["tried", "Tried ★"]].map(([k, t]) => `<button data-do="kind" data-k="${k}" aria-pressed="${ui.kind === k}">${t}</button>`).join("")}</div>
+      <div class="cards">${shown.map(r => `<a class="card" href="#recipe/${esc(r.id)}">${plate(r)}<span><b>${esc(r.name)}</b><small>${r.minutes} min · ${r.nutrition.kcal} kcal each${stars(r.id)}${isFav(r) ? " · ♥" : ""}</small>${warn(r)}</span></a>`).join("") || `<p class="none">${ui.kind === "tried" && !q ? "Nothing rated yet. Give a recipe some stars and it lands here." : "Nothing matches that."}</p>`}</div>`;
   },
 
   recipe(id) {
