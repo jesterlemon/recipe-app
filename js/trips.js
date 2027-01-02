@@ -38,7 +38,8 @@ export function split(meals, trips, today, need = new Set()) {
     for (const u in l.sums) upto[u] = (upto[u] || 0) + l.sums[u];
     sofar[l.key] = upto;
     const last = l.aisle === "Meat and fish" && trips.includes(n) ? bags[n].filter(m => m.date && m.recipe.ingredients.some(i => build([{ recipe: { ...m.recipe, ingredients: [i] }, serves: 1 }])[0].key === l.key)).map(m => m.date).sort().at(-1) : null;
-    return { ...l, before: before || null, upto, freeze: last && gap(n, last) >= 3 ? last : null };
+    const uses = bags[n].flatMap(m => build([m]).filter(x => x.key === l.key).map(x => ({ at: m.at, sums: x.sums })));
+    return { ...l, uses, before: before || null, upto, freeze: last && gap(n, last) >= 3 ? last : null };
   }) })).filter(b => b.lines.length);
 }
 export const got = (line, tick) => isTicked({ sums: line.upto }, tick);
