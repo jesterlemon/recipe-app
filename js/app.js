@@ -29,6 +29,9 @@ const dates = () => book().household?.dates || [], events = d => eventsOn(d, dat
 const rota = () => book().household?.rota, shift = d => shiftOn(rota(), d);
 const bad = r => avoids(r, avoidList());
 const weekStart = (n = ui.week) => addDays(monday(today()), n * 7);
+// The planner rolls: seven days from today, then the seven after. Shopping lists stay Monday to Sunday, so ticks don't move.
+const planDays = (n = ui.week) => weekDays(addDays(today(), n * 7));
+const byMonday = (days, make) => { const got = new Map(); return new Map(days.map(d => { const m = monday(d); if (!got.has(m)) got.set(m, make(m)); return [d, got.get(m).get(d)]; })); };
 const waiting = () => all("link/").filter(([id]) => !book().links?.[id]);
 const mealsIn = start => [
   ...weekDays(start).map(d => [d, get("plan/" + d)]).filter(([, p]) => p?.r).map(([date, p]) => ({ date, recipe: recipe(p.r), serves: servesOf("plan/" + date) })),
@@ -73,7 +76,7 @@ const slim = p => ({ key: p.key, kind: p.kind, id: p.id, title: p.title, ...(p.e
 function settleViewing() {
   if (store.status !== "ok" || !tvMine() || tvBusy || !pool().length) return;
   const whole = !tv.fault && !(tv.missed || []).some(m => m !== "some new episodes"), put = {};
-  for (const w of [0, 1]) for (const [d, p] of settle(weekDays(weekStart(w)).map(d => ({ d, night: night(d), saved: get("view/" + d), t: store.shared["view/" + d]?.t || 0 })), pool(), today(), { wanted: book().household?.telly?.wanted, whole, gone: p => p.kind !== "film" && !!get("tvhide/" + p.id) })) put["view/" + d] = slim(p);
+  for (const w of [0, 1, 2]) for (const [d, p] of settle(weekDays(weekStart(w)).map(d => ({ d, night: night(d), saved: get("view/" + d), t: store.shared["view/" + d]?.t || 0 })), pool(), today(), { wanted: book().household?.telly?.wanted, whole, gone: p => p.kind !== "film" && !!get("tvhide/" + p.id) })) put["view/" + d] = slim(p);
   if (Object.keys(put).length) set(put);
 }
 
@@ -139,7 +142,7 @@ function rateBlock(id) {
   return `<section class="block"><h2>Your rating</h2><div class="stars" role="group" aria-label="Your rating">${[1, 2, 3, 4, 5].map(n => `<button data-do="rate" data-id="${esc(id)}" data-n="${n}" aria-pressed="${n <= mine}" aria-label="${n} out of 5">${n <= mine ? "★" : "☆"}</button>`).join("")}</div>${others.map(([who, v]) => `<p>${esc(who)}: <span aria-label="${v} out of 5">${"★".repeat(v)}${"☆".repeat(5 - v)}</span></p>`).join("")}</section>`;
 }
 const stepper = (n, act, data = "") => `<span class="stepper"><button data-do="${act}" data-by="-1" ${data} aria-label="Fewer">−</button><b>${n}</b><button data-do="${act}" data-by="1" ${data} aria-label="More">+</button></span>`;
-const weekSwitch = () => `<div class="switch" role="group" aria-label="Which week">${[["This week", 0], ["Next week", 1]].map(([t, n]) => `<button data-do="week" data-n="${n}" aria-pressed="${ui.week === n}">${t}<small>${shortDate(weekStart(n))} to ${shortDate(addDays(weekStart(n), 6))}</small></button>`).join("")}</div>`;
+const weekSwitch = (names = ["This week", "Next week"], from = weekStart) => `<div class="switch" role="group" aria-label="Which week">${names.map((t, n) => `<button data-do="week" data-n="${n}" aria-pressed="${ui.week === n}">${t}<small>${shortDate(from(n))} to ${shortDate(addDays(from(n), 6))}</small></button>`).join("")}</div>`;
 const empty = (emoji, title, text, button = "") => `<div class="empty"><span aria-hidden="true">${emoji}</span><h2>${title}</h2><p>${text}</p>${button}</div>`;
 
 export function toast(text, undoFn) {
@@ -198,12 +201,12 @@ const screens = {
   },
 
   plan() {
-    const start = weekStart(), days = weekDays(start), now = today(), pool = recipes().filter(isDinner), trips = [...(tripsOf(start) || []), ...(tripsOf(addDays(start, 7)) || [])];
+    const start = weekStart(), days = planDays(), now = today(), pool = recipes().filter(isDinner), trips = [0, 1, 2].flatMap(n => tripsOf(weekStart(n)) || []);
     const got = days.map(d => recipe(get("plan/" + d)?.r)).filter(Boolean), avg = f => got.reduce((s, r) => s + r.nutrition[f], 0) / got.length;
     const wants = all(`want/${start}/`).filter(([id]) => recipe(id));
-    const watch = tvMine() ? watchWeek(start) : new Map(weekDays(start).map(d => [d, get("view/" + d)])), turns = crew() ? cookDays(start) : new Map(), share = days.filter(d => recipe(get("plan/" + d)?.r)).map(d => turns.get(d));
+    const watch = tvMine() ? byMonday(days, watchWeek) : new Map(days.map(d => [d, get("view/" + d)])), turns = crew() ? byMonday(days, cookDays) : new Map(), share = days.filter(d => recipe(get("plan/" + d)?.r)).map(d => turns.get(d));
     const soon = comingUp(now, dates()), treats = days.some(d => d >= now && events(d).some(e => e.treat)) && !recipes().some(r => isDinner(r) && isFav(r));
-    return `${weekSwitch()}
+    return `${weekSwitch(["Next 7 days", "Week after"], n => addDays(now, n * 7))}
       ${soon ? `<p class="note">${soon.emoji} <b>${esc(soon.name)}</b> is ${soon.days === 1 ? "tomorrow" : `in ${soon.days} days`}, on ${dayName(soon.date)} ${shortDate(soon.date)}.</p>` : ""}
       ${treats ? '<p class="note">There\'s a day worth celebrating here. Press the heart on a few dinners and one of those will be picked for it.</p>' : ""}
       <button class="big deal" data-do="deal" ${pool.length ? "" : "disabled"}>${days.some(d => get("plan/" + d)?.r) ? "Shuffle the unlocked days" : "Pick our dinners"}</button>
@@ -216,7 +219,7 @@ const screens = {
           <span class="what">${events(d).map(e => `<small class="event">${e.emoji} ${esc(e.name)}</small>`).join("")}<b>${r ? esc(r.name) : p?.out ? "Not cooking" : "Nothing yet"}</b><small>${r ? `${r.minutes} min · for ${servesOf("plan/" + d)}` : p?.out ? "Eating out, takeaway or leftovers" : past ? "" : "Tap to choose"}</small>${shiftLine(d, r, past)}${trips.includes(d) ? `<small class="shift shopday">🛒 ${shopWhen(d)}</small>` : ""}${tvOn(d).map(t => `<small class="shift telly">📺 ${esc(t.title)} ${t.ep}${t.time ? `, ${t.time}` : ""}</small>`).join("")}${r ? warn(r) : ""}</span></button>
           ${p && !past ? `<button class="lock" data-do="lock" data-d="${d}" aria-pressed="${!!p.lock}" aria-label="${p.lock ? "Unlock" : "Lock"} ${dayName(d)}">${icon(p.lock ? "lock" : "open")}</button>` : ""}${nightRow(d, r, past, turns.get(d), watch.get(d))}</li>`;
       }).join("")}</ol>
-      ${crew() && share.length ? `<p class="note">🧑‍🍳 Cooking this week: ${crew().map((n, i) => `<b>${esc(n)}</b> ${share.filter(w => w === i).length}`).join(", ")}. Tap a name to swap.</p>` : ""}
+      ${crew() && share.length ? `<p class="note">🧑‍🍳 Cooking these 7 days: ${crew().map((n, i) => `<b>${esc(n)}</b> ${share.filter(w => w === i).length}`).join(", ")}. Tap a name to swap.</p>` : ""}
       ${wants.length ? `<section class="block"><h2>Also shopping for</h2>${wants.map(([id, v]) => `<div class="row line"><a href="#recipe/${esc(id)}">${esc(recipe(id).name)}</a><span class="row gap">${stepper(servesOf(`want/${weekStart()}/${id}`), "wantserves", `data-id="${esc(id)}"`)}</span></div>`).join("")}</section>` : ""}
       ${got.length ? `<section class="block"><h2>How the dinners balance</h2><div class="bars">${[["Fruit and veg", avg("veg"), 2.5, "portions"], ["Protein", avg("protein"), 28, "g"], ["Fibre", avg("fibre"), 10, "g"]].map(([t, v, goal, u]) => `<div><span>${t}</span><div class="bar"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div><b>${Math.round(v * 10) / 10}${u === "g" ? "g" : ""}</b></div>`).join("")}</div>
         <p class="small">Average per person, per dinner. A full bar means a good share of the day's needs. Fish dinners: ${got.filter(r => r.protein === "fish").length}. All estimates.</p></section>` : ""}`;
@@ -344,15 +347,15 @@ const actions = {
   choose: b => { sheet.close(); change({ ["plan/" + b.dataset.d]: planned(b.dataset.id, b.dataset.d) }, `${dayName(b.dataset.d)} sorted, and locked`); },
   out: b => { sheet.close(); change({ ["plan/" + b.dataset.d]: { out: true, lock: true } }, `Not cooking on ${dayName(b.dataset.d)}`); },
   clear: b => { sheet.close(); change({ ["plan/" + b.dataset.d]: null }, `${dayName(b.dataset.d)} cleared`); },
-  pickday: b => { const id = b.dataset.id, days = [...weekDays(weekStart(0)), ...weekDays(weekStart(1))].filter(d => d >= today());
+  pickday: b => { const id = b.dataset.id, days = [...planDays(0), ...planDays(1)];
     showSheet(`<h2>Which day?</h2><div class="days">${days.map(d => { const p = get("plan/" + d); return `<button data-do="choose" data-id="${esc(id)}" data-d="${d}"><b>${dayName(d)}</b><small>${shortDate(d)}</small><span>${p?.r ? esc(recipe(p.r)?.name || "") : p?.out ? "Not cooking" : "Free"}</span></button>`; }).join("")}</div>`); },
   deal() {
-    const start = weekStart(), days = weekDays(start), pool = recipes().filter(isDinner);
+    const days = planDays(), start = days[0], pool = recipes().filter(isDinner);
     const slots = days.map(d => { const p = get("plan/" + d), open = d >= today() && !p?.lock; return { date: d, open, write: open, was: p?.r, fixed: open ? null : recipe(p?.r) || null }; });
     if (!slots.some(s => s.open)) return toast("Every day left is locked. Unlock one first.");
     const recent = new Set(weekDays(addDays(start, -7)).map(d => get("plan/" + d)?.r).filter(Boolean));
     for (const s of slots) if (s.open) { const taken = new Set(slots.map(x => x.fixed?.id)), r = suits(events(s.date), pool.filter(x => !taken.has(x.id)), isFav, shift(s.date)?.kind === "late"); if (r) { s.fixed = r; s.open = false; } }
-    const week = deal(slots, pool, { favs: new Set(pool.filter(isFav).map(r => r.id)), recent, weekend: days.map((_, i) => i > 4), shifts: days.map(d => shift(d)?.kind) });
+    const week = deal(slots, pool, { favs: new Set(pool.filter(isFav).map(r => r.id)), recent, weekend: days.map(d => [0, 6].includes(fromIso(d).getDay())), shifts: days.map(d => shift(d)?.kind) });
     change(Object.fromEntries(slots.flatMap((s, i) => s.write ? [["plan/" + s.date, week[i] ? { r: week[i].id, serves: servesOf("plan/" + s.date) } : null]] : [])), "Dinners picked");
   },
   tick: b => {

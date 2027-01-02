@@ -57,10 +57,10 @@ with sync_playwright() as p:
     ok("nasty names are only text", a.locator("text=<img src=x").count() == 1); snap(a, "2-recipes")
     a.fill("#find", "onion"); ok("search", a.locator(".card").count() == 2); a.fill("#find", ""); ok("tomato labelled", a.locator(".card >> text=Has tomato").count() == 1)
     a.click("#tabs >> text=Plan"); a.click("text=Pick our dinners"); a.wait_for_timeout(300)
-    names = a.locator(".what > b").all_inner_texts(); ok("past day left alone, rest filled", names[0] == "Nothing yet" and all(n != "Nothing yet" for n in names[1:])); ok("shifts show", a.locator(".shift:not(.shopday)").count() == 4 and a.locator(".shopday").count() >= 1); snap(a, "3-plan")
+    names = a.locator(".what > b").all_inner_texts(); ok("seven days from today, all filled", a.locator(".week li").count() == 7 and a.locator(".week li.past").count() == 0 and a.locator(".when small").first.inner_text() == "29" and all(n != "Nothing yet" for n in names)); ok("shifts show", a.locator(".shift:not(.shopday)").count() == 4 and a.locator(".shopday").count() >= 1); snap(a, "3-plan")
     e.click("#tabs >> text=Plan"); ok("plan reaches the other phone", until(lambda: e.locator(".what > b").all_inner_texts() == names))
-    a.click("[aria-label='Lock Wednesday']"); kept = names[2]; diff = False
-    for _ in range(6): a.click("text=Shuffle the unlocked days"); now = a.locator(".what > b").all_inner_texts(); diff |= now != names; ok("locked day stays", now[2] == kept) if now[2] != kept else None
+    a.click("[aria-label='Lock Wednesday']"); kept = names[1]; diff = False
+    for _ in range(6): a.click("text=Shuffle the unlocked days"); now = a.locator(".what > b").all_inner_texts(); diff |= now != names; ok("locked day stays", now[1] == kept) if now[1] != kept else None
     ok("shuffle changes things", diff); a.click("#toast button")
     a.locator(".day").nth(3).click(); snap(a, "4-day"); a.click("text=Not cooking"); ok("not cooking", a.locator(".what > b").nth(3).inner_text() == "Not cooking")
     a.click("#tabs >> text=Shopping"); e.click("#tabs >> text=Shopping"); until(lambda: "saving" not in a.evaluate("document.body.className")); a.wait_for_timeout(1500)
@@ -79,7 +79,7 @@ with sync_playwright() as p:
     lid = [k[5:] for k in json.loads(files["shared.json"]) if k.startswith("link/")][0]; book["links"][lid] = {"recipe": "salmon"}; files["recipes.json"] = json.dumps(book)
     ok("Claude's answer shows by itself", until(lambda: e.locator(".sent >> text=Sticky salmon").count() == 1))
     a.goto(URL + "#recipe/salmon"); a.wait_for_selector(".rhead"); a.click("[data-p=method]"); ok("method pane", a.locator(".steps li").count() == 3 and a.locator(".ings").count() == 0); snap(a, "8-method"); a.click("[data-p=ings]"); snap(a, "8-recipe"); a.click("[data-do=serves][data-by='1']"); ok("scaling", a.locator(".ings b").first.inner_text() == "3")
-    a.click("[data-p=more]"); a.click("text=Just add to shopping"); a.click("text=Put it on a day"); snap(a, "9-pickday"); a.locator(".days button").last.click(); ok("lands on next week", until(lambda: '"plan/2027-01-10":{"v":{"r":"salmon"' in files["shared.json"].replace(" ", "")))
+    a.click("[data-p=more]"); a.click("text=Just add to shopping"); a.click("text=Put it on a day"); snap(a, "9-pickday"); a.locator(".days button").last.click(); ok("lands on next week", until(lambda: '"plan/2027-01-11":{"v":{"r":"salmon"' in files["shared.json"].replace(" ", "")))
     a.goto(URL + "#settings"); a.click("text=Show the key"); a.wait_for_selector("#qr svg"); snap(a, "10-settings")
     a.goto(URL + "#recipe/pasta"); ok("tomato warning", a.locator("text=This has tomato in it").count() == 1)
     ok("nothing sideways", a.evaluate("document.documentElement.scrollWidth <= innerWidth")); print("saves:", len(puts))
